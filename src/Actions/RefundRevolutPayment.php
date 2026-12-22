@@ -435,38 +435,58 @@ final readonly class RefundRevolutPayment
     }
 
     /**
-     * The refund as Revolut knows it, or null when Revolut has none with this key.
+     * The refund as Revolut knows it, or null when Revolut has none with this key. A refund
+     * saved in another row is passed over, because the two are not the same money.
      *
-     * @throws RevolutApiException
+     * @throws RevolutApiException also when only other refunds or a declined one are found,
+     *                             but Revolut returned more money than the shop can explain
      */
     private function find(RevolutRefund $refund): ?RevolutOrder
     {
-        $found = null;
+        $declined = null;
+        $hasKnown = false;
 
         foreach ($this->client->findOrders($refund->idempotency_key) as $listed) {
             // The list leaves out the payments, and only they tell that a refund was declined.
             $found = $this->read($listed->id);
 
-            if (!$this->isAnswerAbout($refund, $found, $found->reference ?? $listed->reference)) {
+            // Revolut does not promise to return the reference, so only another one is refused.
+            if (!in_array($found->reference ?? $listed->reference, [null, $refund->idempotency_key], true)) {
+                throw new RevolutApiException('Revolut found an order with another reference');
+            }
+
+            if ($this->isSavedElsewhere($refund, $found->id)) {
+                $hasKnown = true;
+
+                continue;
+            }
+
+            if (!$this->isAnswerAbout($refund, $found)) {
                 throw new RevolutApiException('Revolut found an order that is not the refund asked for');
             }
 
             if ($this->stateOf($found) !== RefundState::Failed) {
-                break;
+                return $found;
             }
+
+            $declined = $found;
         }
 
-        return $found;
+        if ($hasKnown && $this->hasUnexplainedMoney($refund)) {
+            throw new RevolutApiException('Revolut found only other refunds, but returned more money than they explain');
+        }
+
+        return $declined;
     }
 
-    /**
-     * Revolut does not promise to return the reference, so a missing one is accepted. Another
-     * one never is.
-     */
-    private function isAnswerAbout(RevolutRefund $refund, RevolutOrder $found, ?string $reference): bool
+    private function isSavedElsewhere(RevolutRefund $refund, string $refundId): bool
     {
-        return in_array($reference, [null, $refund->idempotency_key], true)
-            && $found->type === 'refund'
+        return RevolutRefund::query()->where('refund_id', $refundId)->whereKeyNot($refund->id)->exists();
+    }
+
+    private function isAnswerAbout(RevolutRefund $refund, RevolutOrder $found): bool
+    {
+        return $found->type === 'refund'
             && $found->relatedOrderId === $refund->payment_id
             && $found->amount === $refund->amount
             && $found->currency === $refund->currency;
