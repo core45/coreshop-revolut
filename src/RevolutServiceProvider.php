@@ -52,6 +52,7 @@ final class RevolutServiceProvider extends ServiceProvider
         ], 'revolut-config');
 
         $this->loadTranslationsFrom(__DIR__.'/../resources/lang', 'revolut');
+        $this->loadViewsFrom(__DIR__.'/../resources/views', 'revolut');
         $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
 
         if ($this->app->runningInConsole()) {
