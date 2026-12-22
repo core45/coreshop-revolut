@@ -99,7 +99,7 @@ final class RevolutWebhookController extends Controller
             return response()->noContent(503);
         }
 
-        if ($result === ConfirmationResult::NotPaid) {
+        if (in_array($result, [ConfirmationResult::NotPaid, ConfirmationResult::Declined], true)) {
             Log::warning('Revolut webhook: order reported as completed, but the API shows no payment to confirm', $context);
         }
 

@@ -24,6 +24,12 @@ enum ConfirmationResult
     /** Revolut does not report the attempt as paid, or the payment was fully refunded. */
     case NotPaid;
 
+    /**
+     * The last payment was declined. The Revolut order is still pending, so the customer can
+     * try again.
+     */
+    case Declined;
+
     /** The attempt is unknown, or its payment does not match the order. */
     case Rejected;
 }

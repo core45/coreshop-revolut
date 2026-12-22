@@ -7,7 +7,7 @@ namespace Core45\Revolut\Http\Controllers;
 use App\Models\Order;
 use Core45\Payments\Support\OrderReturnReference;
 use Core45\Revolut\Actions\ConfirmRevolutPayment;
-use Core45\Revolut\Exceptions\RevolutApiException;
+use Core45\Revolut\Enums\ConfirmationResult;
 use Core45\Revolut\RevolutPaymentMethod;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -34,20 +34,16 @@ final class RevolutReturnController extends Controller
             return $this->toCheckoutFailed();
         }
 
-        if (!$order->paid) {
-            $this->confirmOpenAttempts($order, $paymentMethod, $confirmPayment);
-        }
+        $notice = $order->paid ? null : $this->confirmOpenAttempts($order, $paymentMethod, $confirmPayment);
 
-        if ($order->paid) {
+        if ($notice === null) {
             return redirect()->to(OrderReturnReference::localizedRoute(
                 (string) config('payments-core.routes.checkout_success', 'front.checkout.payment.success'),
                 $order,
             ));
         }
 
-        return $this->toPayPage($order, $this->hasRecordedPayment($order, $paymentMethod)
-            ? RevolutPayController::NOTICE_RECORDED
-            : RevolutPayController::NOTICE_PROCESSING);
+        return $this->toPayPage($order, $notice);
     }
 
     /**
@@ -67,43 +63,70 @@ final class RevolutReturnController extends Controller
     }
 
     /**
-     * Newest first, until the order is paid. The result is read from the refreshed order,
-     * not from the ConfirmationResult: the webhook may have confirmed it meanwhile, and a
-     * recorded payment does not mean that the order is still marked paid.
+     * Newest first, until the order is paid. Whether it is paid is read from the refreshed
+     * order, not from the ConfirmationResult: the webhook may have confirmed it meanwhile, and
+     * a recorded payment does not mean that the order is still marked paid.
+     *
+     * @return RevolutPayController::NOTICE_*|null what to tell the customer, null when the order is paid
      */
     private function confirmOpenAttempts(
         Order $order,
         RevolutPaymentMethod $paymentMethod,
         ConfirmRevolutPayment $confirmPayment,
-    ): void {
+    ): ?string {
+        $needsStaff = false;
+        $inProgress = false;
+
         foreach (array_reverse($paymentMethod->attemptsFor($order), true) as $revolutOrderId => $attempt) {
             if ($attempt['closed']) {
                 continue;
             }
 
+            $result = null;
+
             try {
-                $confirmPayment->handle($order, $revolutOrderId);
-            } catch (RevolutApiException $exception) {
+                $result = $confirmPayment->handle($order, $revolutOrderId);
+            } catch (\Throwable $exception) {
+                // Also errors of payment listeners, which run after the payment was saved.
                 report($exception);
             }
 
             $order->refresh();
 
             if ($order->paid) {
-                return;
+                return null;
             }
+
+            $needsStaff = $needsStaff || $result === ConfirmationResult::Rejected;
+            $inProgress = $inProgress
+                || ($result !== ConfirmationResult::Declined && $this->isOpen($order, $revolutOrderId, $paymentMethod));
         }
+
+        return match (true) {
+            $needsStaff, $this->hasRecordedPayment($order, $paymentMethod) => RevolutPayController::NOTICE_RECORDED,
+            $inProgress => RevolutPayController::NOTICE_PROCESSING,
+            default => RevolutPayController::NOTICE_FAILED,
+        };
     }
 
     /**
      * Whether an unpaid order still holds a recorded payment: staff set it back to unpaid.
-     * The recorded attempt is closed once it is fully refunded and a new one was started.
      */
     private function hasRecordedPayment(Order $order, RevolutPaymentMethod $paymentMethod): bool
     {
-        $recorded = $paymentMethod->attemptsFor($order)[ConfirmRevolutPayment::recordedOrderId($order) ?? ''] ?? null;
+        $recordedId = ConfirmRevolutPayment::recordedOrderId($order);
 
-        return $recorded !== null && !$recorded['closed'];
+        return $recordedId !== null && $this->isOpen($order, $recordedId, $paymentMethod);
+    }
+
+    /**
+     * ConfirmRevolutPayment closes an attempt that can never pay the order any more.
+     */
+    private function isOpen(Order $order, string $revolutOrderId, RevolutPaymentMethod $paymentMethod): bool
+    {
+        $attempt = $paymentMethod->attemptsFor($order)[$revolutOrderId] ?? null;
+
+        return $attempt !== null && !$attempt['closed'];
     }
 
     private function toPayPage(Order $order, string $notice): RedirectResponse

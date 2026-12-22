@@ -8,6 +8,7 @@ use App\Models\Order;
 use Core45\Revolut\Contracts\RevolutClient;
 use Core45\Revolut\DTO\RevolutOrder;
 use Core45\Revolut\Enums\RevolutOrderState;
+use Core45\Revolut\Exceptions\PaymentAlreadyRecordedException;
 use Core45\Revolut\Exceptions\RevolutApiException;
 use Core45\Revolut\RevolutPaymentMethod;
 use Core45\Revolut\Support\PayableOrder;
@@ -21,7 +22,7 @@ use Illuminate\Support\Facades\Cache;
  */
 final class StartRevolutPayment
 {
-    private const int LOCK_SECONDS = 30;
+    private const int MIN_LOCK_SECONDS = 60;
 
     private const int LOCK_WAIT_SECONDS = 10;
 
@@ -34,12 +35,16 @@ final class StartRevolutPayment
      * The returned order is pending and can be paid with its token, or its payment is
      * already processing, authorised or completed.
      *
+     * @throws PaymentAlreadyRecordedException when the shop already holds a payment for it
      * @throws RevolutApiException when the order cannot be paid, or Revolut cannot be asked
      * @throws LockTimeoutException when another request keeps the order locked
      */
     public function handle(Order $order): RevolutOrder
     {
-        return Cache::lock('revolut:attempt:'.$order->id, self::LOCK_SECONDS)
+        // Longer than the API calls made under it, so a slow answer cannot let a second one in.
+        $lockSeconds = max(self::MIN_LOCK_SECONDS, 5 * (int) config('revolut.timeout', 10));
+
+        return Cache::lock('revolut:attempt:'.$order->id, $lockSeconds)
             ->block(self::LOCK_WAIT_SECONDS, fn (): RevolutOrder => $this->start($order));
     }
 
@@ -91,12 +96,16 @@ final class StartRevolutPayment
                     return $remote;
 
                 case RevolutOrderState::Completed:
-                    if (!$this->isFullyRefunded($remote)) {
-                        return $remote;
+                    if ($this->isFullyRefunded($remote)) {
+                        $this->paymentMethod->closeAttempt($order, $revolutOrderId);
+                        break;
                     }
 
-                    $this->paymentMethod->closeAttempt($order, $revolutOrderId);
-                    break;
+                    if ($this->isRecorded($order, $revolutOrderId)) {
+                        throw new PaymentAlreadyRecordedException;
+                    }
+
+                    return $remote;
 
                 case RevolutOrderState::Cancelled:
                 case RevolutOrderState::Failed:
@@ -129,7 +138,8 @@ final class StartRevolutPayment
 
     /**
      * Null when Revolut does not know the order, for example an attempt made with sandbox
-     * keys after the switch to production. It cannot be paid any more and is closed.
+     * keys after the switch to production. It cannot be paid any more and is closed, unless
+     * it is the recorded payment: that one was made, whatever the current keys can see.
      */
     private function read(Order $order, string $revolutOrderId): ?RevolutOrder
     {
@@ -139,6 +149,10 @@ final class StartRevolutPayment
             if ($exception->httpStatus !== 404) {
                 throw $exception;
             }
+        }
+
+        if ($this->isRecorded($order, $revolutOrderId)) {
+            throw new PaymentAlreadyRecordedException;
         }
 
         $this->paymentMethod->closeAttempt($order, $revolutOrderId);
@@ -153,6 +167,15 @@ final class StartRevolutPayment
         }
 
         $this->paymentMethod->closeAttempt($order, $revolutOrderId);
+    }
+
+    /**
+     * Staff may set a paid order back to unpaid. Its payment still exists, so another Revolut
+     * order would charge the customer twice.
+     */
+    private function isRecorded(Order $order, string $revolutOrderId): bool
+    {
+        return ConfirmRevolutPayment::recordedOrderId($order) === $revolutOrderId;
     }
 
     /**

@@ -9,6 +9,7 @@ use Core45\Payments\Actions\MarkOrderAsPaid;
 use Core45\Revolut\Contracts\RevolutClient;
 use Core45\Revolut\DTO\RevolutOrder;
 use Core45\Revolut\Enums\ConfirmationResult;
+use Core45\Revolut\Enums\RevolutOrderState;
 use Core45\Revolut\Exceptions\RevolutApiException;
 use Core45\Revolut\RevolutPaymentMethod;
 use Core45\Revolut\Support\LatePaymentCondition;
@@ -22,6 +23,9 @@ use Illuminate\Support\Facades\Log;
  * The amount, currency and late-payment checks read a refreshed row, not a locked one; only
  * the "already paid" check inside MarkOrderAsPaid holds the lock. Never call this inside a
  * transaction: MarkOrderAsPaid sends its event after its own commit.
+ *
+ * An attempt that can never pay the order any more (cancelled, failed or fully refunded at
+ * Revolut) is closed on the way.
  */
 final class ConfirmRevolutPayment
 {
@@ -53,8 +57,16 @@ final class ConfirmRevolutPayment
             return ConfirmationResult::Rejected;
         }
 
+        if (in_array($remote->state, [RevolutOrderState::Cancelled, RevolutOrderState::Failed], true)
+            || $this->isFullyRefunded($remote)) {
+            $this->paymentMethod->closeAttempt($order, $revolutOrderId);
+        }
+
         if (!$remote->isPaid()) {
-            return ConfirmationResult::NotPaid;
+            // Only while pending: a declined payment does not end the Revolut order.
+            return $remote->state === RevolutOrderState::Pending && $remote->isDeclined()
+                ? ConfirmationResult::Declined
+                : ConfirmationResult::NotPaid;
         }
 
         // The order may have changed while Revolut was answering.
@@ -223,7 +235,7 @@ final class ConfirmRevolutPayment
             return ConfirmationResult::AlreadyPaid;
         }
 
-        if ($remote->amount > 0 && $remote->refundedAmount >= $remote->amount) {
+        if ($this->isFullyRefunded($remote)) {
             Log::warning('Revolut: the payment was fully refunded, not confirmed', [
                 ...$this->context($order, $remote),
                 'refunded_amount' => $remote->refundedAmount,
@@ -242,6 +254,11 @@ final class ConfirmRevolutPayment
         ]);
 
         return ConfirmationResult::SecondPayment;
+    }
+
+    private function isFullyRefunded(RevolutOrder $remote): bool
+    {
+        return $remote->isPaid() && $remote->amount > 0 && $remote->refundedAmount >= $remote->amount;
     }
 
     /**

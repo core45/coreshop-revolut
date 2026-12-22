@@ -6,9 +6,9 @@ namespace Core45\Revolut\Http\Controllers;
 
 use App\Models\Order;
 use Core45\Payments\Support\OrderReturnReference;
-use Core45\Revolut\Actions\ConfirmRevolutPayment;
 use Core45\Revolut\Actions\StartRevolutPayment;
 use Core45\Revolut\Enums\RevolutOrderState;
+use Core45\Revolut\Exceptions\PaymentAlreadyRecordedException;
 use Core45\Revolut\Exceptions\RevolutApiException;
 use Core45\Revolut\RevolutPaymentMethod;
 use Core45\Revolut\Support\PayableOrder;
@@ -29,7 +29,7 @@ final class RevolutPayController extends Controller
 {
     public const string NOTICE_PROCESSING = 'processing';
 
-    /** The payment is recorded, but staff set the order back to unpaid. */
+    /** The shop holds a payment that does not pay the order by itself: a person has to act. */
     public const string NOTICE_RECORDED = 'recorded';
 
     public const string NOTICE_FAILED = 'failed';
@@ -61,7 +61,7 @@ final class RevolutPayController extends Controller
         $model = $hasButton ? PayableOrder::find($order) : PayableOrder::unpaid($order);
 
         if (!$model instanceof Order) {
-            return $this->toCheckoutFailed();
+            return $this->toCheckoutFailed(Order::query()->where('uuid', $order)->first());
         }
 
         try {
@@ -69,7 +69,7 @@ final class RevolutPayController extends Controller
         } catch (RevolutApiException $exception) {
             report($exception);
 
-            return $this->toCheckoutFailed();
+            return $this->toCheckoutFailed($model);
         }
 
         $this->useLanguageOf($model);
@@ -121,6 +121,8 @@ final class RevolutPayController extends Controller
 
         try {
             $remote = $startPayment->handle($model);
+        } catch (PaymentAlreadyRecordedException) {
+            return response()->json(['message' => __('revolut::messages.pay.recorded')], 409);
         } catch (RevolutApiException|LockTimeoutException $exception) {
             // Paid or cancelled while this request was running.
             if (!PayableOrder::find($order) instanceof Order) {
@@ -130,12 +132,6 @@ final class RevolutPayController extends Controller
             report($exception);
 
             return response()->json(['message' => __('revolut::messages.pay.unavailable')], 502);
-        }
-
-        // Staff set a paid order back to unpaid. Another Revolut order would charge the
-        // customer twice, and the return page could not confirm this payment again.
-        if (ConfirmRevolutPayment::recordedOrderId($model) === $remote->id) {
-            return response()->json(['message' => __('revolut::messages.pay.recorded')], 409);
         }
 
         return match ($remote->state) {
@@ -154,9 +150,17 @@ final class RevolutPayController extends Controller
         return response()->json(['message' => __('revolut::messages.pay.not_payable')], 404);
     }
 
-    private function toCheckoutFailed(): RedirectResponse
+    /**
+     * With the signed reference when the order exists, so a customer without a session still
+     * reaches the order.
+     */
+    private function toCheckoutFailed(?Order $order): RedirectResponse
     {
-        return redirect()->route((string) config('payments-core.routes.checkout_failed', 'front.checkout.payment.failed'));
+        $routeName = (string) config('payments-core.routes.checkout_failed', 'front.checkout.payment.failed');
+
+        return $order instanceof Order
+            ? redirect()->to(OrderReturnReference::localizedRoute($routeName, $order))
+            : redirect()->route($routeName);
     }
 
     /**

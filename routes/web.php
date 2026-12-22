@@ -27,8 +27,10 @@ Route::post(RevolutServiceProvider::WEBHOOK_PATH, RevolutWebhookController::clas
 Route::middleware('web')->group(function (): void {
     Route::get('payment/revolut/pay/{order}', [RevolutPayController::class, 'show'])->name('revolut.pay');
     Route::post('payment/revolut/pay/{order}/attempt', [RevolutPayController::class, 'attempt'])
-        ->middleware('throttle:20,1')
+        ->middleware('throttle:20,1,revolut-attempt')
         ->name('revolut.attempt');
-    Route::get('payment/revolut/success', [RevolutReturnController::class, 'success'])->name('revolut.return.success');
-    Route::get('payment/revolut/failure', [RevolutReturnController::class, 'failure'])->name('revolut.return.failure');
+    Route::middleware('throttle:30,1,revolut-return')->group(function (): void {
+        Route::get('payment/revolut/success', [RevolutReturnController::class, 'success'])->name('revolut.return.success');
+        Route::get('payment/revolut/failure', [RevolutReturnController::class, 'failure'])->name('revolut.return.failure');
+    });
 });
