@@ -9,6 +9,9 @@ namespace Core45\Revolut\DTO;
  */
 final readonly class RevolutWebhook
 {
+    /** The only event the shop acts on. */
+    public const string ORDER_COMPLETED = 'ORDER_COMPLETED';
+
     /**
      * @param  list<string>  $events
      */

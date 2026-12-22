@@ -8,6 +8,7 @@ use Core45\Revolut\Contracts\RevolutClient;
 use Core45\Revolut\DTO\RevolutOrder;
 use Core45\Revolut\DTO\RevolutWebhook;
 use Core45\Revolut\Exceptions\RevolutApiException;
+use Core45\Revolut\Support\RevolutApi;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
@@ -228,9 +229,7 @@ final class HttpRevolutClient implements RevolutClient
 
     private function url(string $path): string
     {
-        $base = config('revolut.sandbox') ? config('revolut.sandbox_url') : config('revolut.production_url');
-
-        return rtrim((string) $base, '/').'/'.$path;
+        return RevolutApi::baseUrl().'/'.$path;
     }
 
     private function toOrder(Response $response): RevolutOrder

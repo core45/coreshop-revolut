@@ -18,8 +18,6 @@ use Illuminate\Console\Command;
  */
 final class RegisterRevolutWebhookCommand extends Command
 {
-    private const string EVENT = 'ORDER_COMPLETED';
-
     protected $signature = 'revolut:webhook {--list : Show the registered webhooks, without their secrets}';
 
     protected $description = 'Register the Revolut webhook and print its signing secret';
@@ -70,11 +68,11 @@ final class RegisterRevolutWebhookCommand extends Command
             $this->warn('More than one webhook is registered for this URL: '.$matches->pluck('id')->implode(', ').'. Delete the extra ones in Revolut.');
         }
 
-        $existing = $matches->first(fn (RevolutWebhook $webhook): bool => in_array(self::EVENT, $webhook->events, true))
+        $existing = $matches->first(fn (RevolutWebhook $webhook): bool => in_array(RevolutWebhook::ORDER_COMPLETED, $webhook->events, true))
             ?? $matches->first();
 
         if ($existing === null) {
-            $webhook = $client->createWebhook($url, [self::EVENT]);
+            $webhook = $client->createWebhook($url, [RevolutWebhook::ORDER_COMPLETED]);
             $this->info('Webhook registered for '.$url);
         } else {
             $webhook = $client->getWebhook($existing->id);
@@ -90,8 +88,8 @@ final class RegisterRevolutWebhookCommand extends Command
         $this->line('Add this line to your .env file:');
         $this->line('REVOLUT_WEBHOOK_SECRET='.$webhook->signingSecret);
 
-        if (!in_array(self::EVENT, $webhook->events, true)) {
-            $this->warn('Webhook '.$webhook->id.' does not send '.self::EVENT.'. Delete it in Revolut and run this command again.');
+        if (!in_array(RevolutWebhook::ORDER_COMPLETED, $webhook->events, true)) {
+            $this->warn('Webhook '.$webhook->id.' does not send '.RevolutWebhook::ORDER_COMPLETED.'. Delete it in Revolut and run this command again.');
 
             return self::FAILURE;
         }

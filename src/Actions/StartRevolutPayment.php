@@ -12,6 +12,7 @@ use Core45\Revolut\Exceptions\PaymentAlreadyRecordedException;
 use Core45\Revolut\Exceptions\RevolutApiException;
 use Core45\Revolut\RevolutPaymentMethod;
 use Core45\Revolut\Support\PayableOrder;
+use Core45\Revolut\Support\RevolutApi;
 use Core45\Revolut\Support\RevolutOrderPayload;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
@@ -22,8 +23,6 @@ use Illuminate\Support\Facades\Cache;
  */
 final class StartRevolutPayment
 {
-    private const int MIN_LOCK_SECONDS = 60;
-
     private const int LOCK_WAIT_SECONDS = 10;
 
     public function __construct(
@@ -41,10 +40,7 @@ final class StartRevolutPayment
      */
     public function handle(Order $order): RevolutOrder
     {
-        // Longer than the API calls made under it, so a slow answer cannot let a second one in.
-        $lockSeconds = max(self::MIN_LOCK_SECONDS, 5 * (int) config('revolut.timeout', 10));
-
-        return Cache::lock('revolut:attempt:'.$order->id, $lockSeconds)
+        return Cache::lock('revolut:attempt:'.$order->id, RevolutApi::lockSeconds())
             ->block(self::LOCK_WAIT_SECONDS, fn (): RevolutOrder => $this->start($order));
     }
 
@@ -84,8 +80,9 @@ final class StartRevolutPayment
         $reusable = null;
 
         foreach (array_reverse($this->paymentMethod->attemptsFor($order), true) as $revolutOrderId => $attempt) {
+            // The current keys cannot see it, so it is neither asked about nor closed.
             if (!$this->paymentMethod->isOfThisEnvironment($attempt)) {
-                $this->skipOtherEnvironment($order, $revolutOrderId);
+                $this->refuseIfRecorded($order, $revolutOrderId);
 
                 continue;
             }
@@ -102,14 +99,13 @@ final class StartRevolutPayment
                     return $remote;
 
                 case RevolutOrderState::Completed:
-                    if ($this->isFullyRefunded($remote)) {
+                    // The shop no longer holds the money, so the order may be paid again.
+                    if ($remote->isFullyRefunded()) {
                         $this->paymentMethod->closeAttempt($order, $revolutOrderId);
                         break;
                     }
 
-                    if ($this->isRecorded($order, $revolutOrderId)) {
-                        throw new PaymentAlreadyRecordedException;
-                    }
+                    $this->refuseIfRecorded($order, $revolutOrderId);
 
                     return $remote;
 
@@ -143,17 +139,6 @@ final class StartRevolutPayment
     }
 
     /**
-     * The current keys cannot see an attempt made in the other environment, so it is neither
-     * asked about nor closed. If it is the recorded payment, the order is paid all the same.
-     */
-    private function skipOtherEnvironment(Order $order, string $revolutOrderId): void
-    {
-        if ($this->isRecorded($order, $revolutOrderId)) {
-            throw new PaymentAlreadyRecordedException;
-        }
-    }
-
-    /**
      * Null when Revolut does not know the order. It cannot be paid any more and is closed,
      * unless it is the recorded payment: that one was made, whatever Revolut answers now.
      */
@@ -167,10 +152,7 @@ final class StartRevolutPayment
             }
         }
 
-        if ($this->isRecorded($order, $revolutOrderId)) {
-            throw new PaymentAlreadyRecordedException;
-        }
-
+        $this->refuseIfRecorded($order, $revolutOrderId);
         $this->paymentMethod->closeAttempt($order, $revolutOrderId);
 
         return null;
@@ -188,18 +170,14 @@ final class StartRevolutPayment
     /**
      * Staff may set a paid order back to unpaid. Its payment still exists, so another Revolut
      * order would charge the customer twice.
+     *
+     * @throws PaymentAlreadyRecordedException when this attempt is the payment of the order
      */
-    private function isRecorded(Order $order, string $revolutOrderId): bool
+    private function refuseIfRecorded(Order $order, string $revolutOrderId): void
     {
-        return ConfirmRevolutPayment::recordedOrderId($order) === $revolutOrderId;
-    }
-
-    /**
-     * The shop no longer holds the money, so the order may be paid again.
-     */
-    private function isFullyRefunded(RevolutOrder $remote): bool
-    {
-        return $remote->amount > 0 && $remote->refundedAmount >= $remote->amount;
+        if (ConfirmRevolutPayment::recordedOrderId($order) === $revolutOrderId) {
+            throw new PaymentAlreadyRecordedException;
+        }
     }
 
     private function ensurePayable(Order $order): void

@@ -7,8 +7,7 @@ namespace Core45\Revolut\Exceptions;
 /**
  * A Revolut Merchant API call failed, or the data needed for one is missing.
  *
- * Carries the gateway's own error code and message, and distinguishes permanent
- * failures (bad credentials, validation) from transient ones worth retrying.
+ * Carries the gateway's own error code and message.
  */
 final class RevolutApiException extends \RuntimeException
 {
@@ -19,10 +18,5 @@ final class RevolutApiException extends \RuntimeException
         ?\Throwable $previous = null,
     ) {
         parent::__construct($message, 0, $previous);
-    }
-
-    public function isRetryable(): bool
-    {
-        return $this->httpStatus !== null && $this->httpStatus >= 500;
     }
 }

@@ -74,7 +74,7 @@ final class ConfirmRevolutPayment
         }
 
         if (in_array($remote->state, [RevolutOrderState::Cancelled, RevolutOrderState::Failed], true)
-            || $this->isFullyRefunded($remote)) {
+            || ($remote->isPaid() && $remote->isFullyRefunded())) {
             $this->paymentMethod->closeAttempt($order, $revolutOrderId);
         }
 
@@ -276,7 +276,7 @@ final class ConfirmRevolutPayment
             return ConfirmationResult::AlreadyPaid;
         }
 
-        if ($this->isFullyRefunded($remote)) {
+        if ($remote->isPaid() && $remote->isFullyRefunded()) {
             Log::warning('Revolut: the payment was fully refunded, not confirmed', [
                 ...$this->context($order, $remote),
                 'refunded_amount' => $remote->refundedAmount,
@@ -323,11 +323,6 @@ final class ConfirmRevolutPayment
             ...$this->context($order, $remote),
             'recorded_revolut_order_id' => $recordedId,
         ]);
-    }
-
-    private function isFullyRefunded(RevolutOrder $remote): bool
-    {
-        return $remote->isPaid() && $remote->amount > 0 && $remote->refundedAmount >= $remote->amount;
     }
 
     /**

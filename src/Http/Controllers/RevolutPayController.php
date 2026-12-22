@@ -13,6 +13,7 @@ use Core45\Revolut\Exceptions\PaymentAlreadyRecordedException;
 use Core45\Revolut\Exceptions\RevolutApiException;
 use Core45\Revolut\RevolutPaymentMethod;
 use Core45\Revolut\Support\PayableOrder;
+use Core45\Revolut\Support\RevolutApi;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -97,7 +98,7 @@ final class RevolutPayController extends Controller
             },
             'hasButton' => $hasButton,
             'canCheckAgain' => $notice === self::NOTICE_PROCESSING,
-            'sdkUrl' => rtrim((string) config(config('revolut.sandbox') ? 'revolut.sandbox_url' : 'revolut.production_url'), '/'),
+            'sdkUrl' => RevolutApi::baseUrl(),
             'publicKey' => (string) config('revolut.public_key'),
             'locale' => in_array($locale, self::SDK_LOCALES, true) ? $locale : 'auto',
             'amount' => $amount,

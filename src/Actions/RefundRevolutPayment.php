@@ -12,6 +12,7 @@ use Core45\Revolut\Enums\RefundState;
 use Core45\Revolut\Enums\RevolutOrderState;
 use Core45\Revolut\Exceptions\RevolutApiException;
 use Core45\Revolut\Models\RevolutRefund;
+use Core45\Revolut\Support\RevolutApi;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\ConnectionException;
@@ -643,12 +644,9 @@ final class RefundRevolutPayment
         return (string) $time?->setTimezone((string) config('app.timezone', 'UTC'))->format('d.m.Y H:i T');
     }
 
-    /**
-     * Outlasts the API calls it protects.
-     */
     private function lock(int $orderId): Lock
     {
-        return Cache::lock('revolut:refund:'.$orderId, max(60, 5 * (int) config('revolut.timeout', 10)));
+        return Cache::lock('revolut:refund:'.$orderId, RevolutApi::lockSeconds());
     }
 
     /**

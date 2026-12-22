@@ -6,6 +6,7 @@ namespace Core45\Revolut\Http\Controllers;
 
 use App\Models\Order;
 use Core45\Revolut\Actions\ConfirmRevolutPayment;
+use Core45\Revolut\DTO\RevolutWebhook;
 use Core45\Revolut\Enums\ConfirmationResult;
 use Core45\Revolut\Exceptions\RevolutApiException;
 use Core45\Revolut\Models\RevolutRefund;
@@ -39,8 +40,6 @@ use Illuminate\Support\Facades\Log;
  */
 final class RevolutWebhookController extends Controller
 {
-    private const string ORDER_COMPLETED = 'ORDER_COMPLETED';
-
     /** An event is a few hundred bytes. */
     private const int MAX_BODY_BYTES = 65536;
 
@@ -71,7 +70,7 @@ final class RevolutWebhookController extends Controller
         $payload = is_array($payload) ? $payload : [];
         $revolutOrderId = $this->stringOrNull($payload['order_id'] ?? null);
 
-        if (($payload['event'] ?? null) !== self::ORDER_COMPLETED || $revolutOrderId === null) {
+        if (($payload['event'] ?? null) !== RevolutWebhook::ORDER_COMPLETED || $revolutOrderId === null) {
             return response()->noContent();
         }
 

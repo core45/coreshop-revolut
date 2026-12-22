@@ -19,9 +19,13 @@
     "require": {
         "php": "^8.4",
         "core45/coreshop-payments-core": "^1.2",
+        "illuminate/console": "^13.0",
+        "illuminate/contracts": "^13.0",
+        "illuminate/database": "^13.0",
         "illuminate/http": "^13.0",
         "illuminate/routing": "^13.0",
-        "illuminate/support": "^13.0"
+        "illuminate/support": "^13.0",
+        "mcamara/laravel-localization": "^2.4.2"
     },
     "repositories": [
         {

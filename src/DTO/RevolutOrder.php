@@ -60,6 +60,15 @@ final readonly class RevolutOrder
     }
 
     /**
+     * Whether the shop no longer holds any of the money. It says nothing about the state or
+     * type of the order; an order without an amount is never fully refunded.
+     */
+    public function isFullyRefunded(): bool
+    {
+        return $this->amount > 0 && $this->refundedAmount >= $this->amount;
+    }
+
+    /**
      * A declined Revolut Pay refund answers HTTP 200 with the order still `processing`,
      * so the last payment attempt counts as much as the order state.
      */
