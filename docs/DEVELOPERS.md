@@ -39,6 +39,8 @@ protected function getHeaderActions(): array
 }
 ```
 
+If you call `refund()` of the payment method from your own code, **never do it inside a database transaction**: a rollback would delete the record of a refund that is already on its way, and the next try could send the money twice.
+
 ### 3. Scheduler
 
 The package schedules `revolut:reconcile` every 15 minutes itself, whenever `REVOLUT_SECRET_KEY` is set. Add nothing to `routes/console.php`. The server needs only the normal Laravel cron line. See [Check the scheduler](../README.md#step-4-check-the-scheduler).
@@ -71,6 +73,10 @@ This applies only if the shop sends a `Content-Security-Policy` header. The paym
 - its own inline script.
 
 We found no official list of the other hosts that the Revolut window uses. Switch the policy to report-only on the test shop, make a sandbox payment and allow the reported Revolut hosts.
+
+### 7. Main currency
+
+`money.defaultCurrency` must be the code of the main currency in the `currencies` table (`main_currency`). `orders.total` is in the main currency, and the package charges that number when the currency of the order equals `money.defaultCurrency`. If the two differ, a foreign order is charged with the number of the main currency. The setting is in `config/money.php`, usually read from `DEFAULT_CURRENCY` in `.env`.
 
 ### Do not cache routes
 
@@ -112,6 +118,23 @@ The shop never trusts the webhook or the browser alone. Both only make it ask Re
 
 If check 3, 4 or 5 fails, or the order was deleted, a critical log entry names it in `failed_check`: `order_deleted`, `reference`, `attempt_currency`, `attempt_amount`, `order_currency` or `order_amount`. The scheduled check writes this entry once for each payment, not at every run. `php artisan revolut:reconcile ORDER-UUID` writes it again.
 
+**Other payments that need a person** are logged as critical, once for each payment:
+
+| Log entry | When |
+|---|---|
+| `second payment for an already paid order, refund it` | The order has another recorded Revolut payment |
+| `payment completed for an order that was marked paid in another way` | The order is paid, but without a recorded Revolut payment: by hand or by another gateway |
+| `payment completed for a deleted order, refund it or restore the order` | The order was deleted. The payment is not recorded. After the order is restored, the next check can confirm it |
+| `the order changed while its payment was being recorded, compare the amounts` | The order was edited between the check of the amount and the save. It stays paid |
+
+"Once" is remembered in the cache for 30 days, so clearing the cache can repeat an entry.
+
+An unpaid order that was moved to another payment method can still be paid by its open Revolut attempt. It keeps the other payment method, and its refund button follows that method.
+
+**The missed-payment check** (`revolut:reconcile`) looks at orders with an open attempt of the environment in use, also when they are paid, deleted or moved to another payment method. The time limit counts from the start of the attempt. The recorded payment of an order is not checked again.
+
+**Sandbox on a live shop:** with `sandbox` on and `APP_ENV=production`, the method is hidden and no payment is confirmed. The log does not mention that the method is hidden.
+
 **Protection against paying twice:** two browser tabs share one Revolut order, so only one payment is possible. If the order amount has changed, the old Revolut order is cancelled before a new one is created. While the shop holds a payment for an order, it never starts another one, even if the order is set back to unpaid. After a full refund the order can be paid again.
 
 ## Data stored on the order
@@ -123,7 +146,7 @@ Payments are in the existing `data` column of the `orders` table. Amounts are in
 | `revolut_attempts` | Each started payment, by Revolut order ID: `token`, `amount`, `currency`, `created_at`, `closed` and `sandbox`. `closed` is `true` when the attempt can no longer pay the order, for example because it was cancelled, failed or fully refunded at Revolut. The shop asks Revolut only about attempts of the environment it uses now |
 | `revolut_payment` | The confirmed payment: `order_id`, `amount`, `currency` and `sandbox` (`true` for pretend money) |
 
-The package protects both keys: if an order is saved with an older copy of `data`, attempts and the confirmed payment are kept. Refunds are not in this column.
+The package protects both keys: if an order is saved with an older copy of `data`, attempts and the confirmed payment are kept. A stored attempt can be closed, but not changed. The protection is complete only for a save inside a transaction. Without one, a change made at the same moment can still be lost. Refunds are not in this column.
 
 ## Refunds
 
@@ -136,8 +159,8 @@ The code is in `src/Actions/RefundRevolutPayment.php`. Every refund is saved bef
 | Column | Content |
 |---|---|
 | `order_id` | The order. No foreign key: the record stays when the order is deleted for good |
-| `payment_id` | The Revolut order the money goes back from |
-| `refund_id` | The Revolut order of the refund. Empty until Revolut has named it |
+| `payment_id` | The Revolut order the money goes back from. Indexed. The shop adds up refunds by this column alone |
+| `refund_id` | The Revolut order of the refund. Empty until Revolut has named it. Indexed |
 | `idempotency_key` | A UUID. It is sent as `Idempotency-Key` and as `merchant_order_data.reference`, so the refund has this reference at Revolut, not the order UUID |
 | `amount`, `currency` | The amount, in the smallest unit of `currency` |
 | `is_full` | Staff asked for everything that was left |
@@ -146,7 +169,7 @@ The code is in `src/Actions/RefundRevolutPayment.php`. Every refund is saved bef
 | `reason` | Why the refund failed |
 | `was_unknown` | The result was unknown at first and had to be found out |
 | `sent_at`, `resolved_at` | When it was saved for sending, and when the state stopped being `requested` |
-| `reported_at` | When the log was told that a person has to look for it |
+| `reported_at` | When the log was told that a person has to look for it. From then on, `updated_at` is the time of the last check |
 
 | State | Meaning |
 |---|---|
@@ -165,7 +188,14 @@ The code is in `src/Actions/RefundRevolutPayment.php`. Every refund is saved bef
 
 A timeout, a 5xx, 408 or 409 answer, or an answer the shop cannot read leaves the refund in `requested`. Any other 4xx answer to the first request means `failed`. On a repeat it proves nothing about the first request, so the refund stays `requested`.
 
-The shop looks for such a refund with `GET /api/orders?merchant_order_data_reference=IDEMPOTENCY-KEY` and reads each match again by its ID. It does this in `revolut:reconcile` and before every new refund of the payment. An answer it does not recognise counts as "could not ask", never as "not found".
+The shop looks for such a refund with `GET /api/orders?merchant_order_data_reference=IDEMPOTENCY-KEY` and reads each match again by its ID. It does this in `revolut:reconcile` and before every new refund of the payment. A match counts only if:
+
+- its type is `refund`;
+- `related_order_id` is our payment;
+- amount and currency are the same;
+- its reference is our key, or is missing.
+
+Only an empty list means "not found". Any other match, and any answer the shop cannot read, counts as "could not ask". Then nothing is sent, and staff are told to try again in a few minutes.
 
 | Time | What happens |
 |---|---|
@@ -178,26 +208,27 @@ While a refund is `requested`, no other refund of that payment is sent. Revolut 
 
 ### What `revolut:reconcile` does with refunds
 
-It checks every `requested` and `processing` refund of the environment in use, however old, also when the order is unpaid or deleted. It never sends a refund.
+It checks every `requested` and `processing` refund of the environment in use, however old, also when the order is unpaid or deleted. After `reported_at` is set, it checks that refund only once a day, or when you give the order UUID. It never sends a refund.
 
-Revolut can send `ORDER_COMPLETED` for the refund itself. The shop has no order with that ID, writes the warning `no matching order` and answers 204. This is harmless.
+Revolut can send `ORDER_COMPLETED` for the refund itself. For a refund made by the shop, the webhook writes the info `a refund made by the shop is completed`. For one made in the Merchant dashboard it writes the warning `no matching order`. It answers 204 both times. The state in the table changes with the next check.
 
 ## Routes
 
 | Method and path | Name | Purpose |
 |---|---|---|
-| `GET payment/revolut/pay/{order}` | `revolut.pay` | Payment page. `{order}` is the order UUID |
+| `GET payment/revolut/pay/{order}` | `revolut.pay` | Payment page. `{order}` is the order UUID. At most 30 requests a minute from one visitor |
 | `POST payment/revolut/pay/{order}/attempt` | `revolut.attempt` | Starts a payment when the button is clicked. At most 20 requests a minute from one visitor |
 | `GET payment/revolut/success` | `revolut.return.success` | Return after a payment. Both return pages together: at most 30 requests a minute from one visitor |
 | `GET payment/revolut/failure` | `revolut.return.failure` | Return after a failed or cancelled payment |
-| `POST payment/revolut/webhook` | `revolut.webhook` | Receives the webhooks from Revolut |
+| `POST payment/revolut/webhook` | `revolut.webhook` | Receives the webhooks from Revolut. No limit |
 
 Answers of the webhook:
 
 | Answer | Meaning |
 |---|---|
 | `204` | Received. Nothing more to send |
-| `400` | Wrong signature, or the webhook is too old |
+| `400` | Wrong signature, or the webhook is too old. The warning is logged at most once a minute |
+| `413` | The message is larger than 64 KB |
 | `503` | The shop could not reach Revolut to check the order. Revolut should send the webhook again |
 
 In a browser the webhook address returns 404 or 405, because it accepts only POST. If the package is not installed, a POST returns 404 or 419, depending on the shop's own routes.
@@ -215,14 +246,14 @@ This creates `config/revolut.php`. Run `php artisan config:clear` after a change
 | Key | Default | Meaning |
 |---|---|---|
 | `active`, `show_on_frontend` | `REVOLUT_ENABLED` | Switch the method on and show it at checkout |
-| `sandbox` | `REVOLUT_SANDBOX` | Sandbox or production |
+| `sandbox` | `REVOLUT_SANDBOX` | Sandbox or production. The sandbox does not work with `APP_ENV=production` |
 | `secret_key`, `public_key`, `webhook_secret` | `REVOLUT_SECRET_KEY`, `REVOLUT_PUBLIC_KEY`, `REVOLUT_WEBHOOK_SECRET` | The two keys and the webhook secret. Keep them in `.env` |
 | `webhook_url` | `REVOLUT_WEBHOOK_URL` | Empty means `APP_URL` with `/payment/revolut/webhook` |
 | `api_version` | `REVOLUT_API_VERSION` | Version of the Merchant API |
 | `timeout` | `REVOLUT_TIMEOUT` | Seconds to wait for Revolut |
 | `supported_currencies` | the [11 currencies](../README.md#what-you-get) | Orders in other currencies cannot use Revolut Pay |
 | `pending_expiry` | `PT30M` | An unfinished payment expires at Revolut after this time. The next click starts a new one. Allowed: `PT1M` (1 minute) to `PT720H` (30 days). See [Shorten the time to pay](../README.md#optional-shorten-the-time-to-pay) |
-| `reconcile_hours` | `336` | How far back the shop looks for missed payments: 14 days |
+| `reconcile_hours` | `336` | How far back the shop looks for missed payments, from the start of the payment: 14 days |
 | `webhook_tolerance` | `300` | Largest accepted difference between the time of a webhook and the server clock, in seconds |
 | `production_url`, `sandbox_url` | Revolut's addresses | Do not change |
 
@@ -277,7 +308,7 @@ If files are listed:
 **A pass** ends with a line that contains only `passed`. The numbers change over time:
 
 ```text
-  Tests:    395 passed (1691 assertions)
+  Tests:    463 passed (2161 assertions)
 ```
 
 These tests need no Revolut account, no keys and no internet. They use invented answers from Revolut. They do not replace the [sandbox tests](SANDBOX.md#part-c-run-the-tests).

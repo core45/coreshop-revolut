@@ -10,7 +10,7 @@ This guide is for someone who has never used a payment sandbox. You need no appr
 - a **test copy** of your shop, on your own computer or on a test server. See the next section;
 - the package installed in that copy. Do [Install](../README.md#install) in the README, including the shop duties.
 
-> **Do not use a shop that is open to customers.** In sandbox mode anyone can "pay" with a public test card, and the shop treats the order as paid. A new shop that is not open yet is fine.
+> **Do not use a shop that is open to customers.** In sandbox mode anyone can "pay" with a public test card, and the shop treats the order as paid. A new shop that is not open yet is fine, but set `APP_ENV=staging` until you finish: with `production` the shop hides Revolut Pay in sandbox mode.
 
 ## Get a test copy of the shop
 
@@ -23,6 +23,7 @@ https address (or on my computer).
 - No emails to customers: set MAIL_MAILER=log.
 - No live keys: remove the live keys of payment, delivery, invoice and other services.
 - Its own APP_URL.
+- APP_ENV must not be "production". Use "staging" (or "local" on my computer).
 - Not open to search engines.
 - If it is behind a password, leave /payment/revolut/webhook open. Revolut has no password.
 Please give me an admin login, and a way to edit .env and run commands.
@@ -109,7 +110,20 @@ A **webhook** is a message that Revolut sends to your shop when an order is paid
    REVOLUT_WEBHOOK_SECRET=
    ```
 
-Leave the last line empty. You get the webhook secret in step 7.
+   Leave the last line empty. You get the webhook secret in step 7.
+
+3. Check the name of the environment. In sandbox mode the shop hides Revolut Pay if it is `production`.
+
+   ```bash
+   php artisan config:clear
+   php artisan env
+   ```
+
+   ```text
+      INFO  The application environment is [staging].
+   ```
+
+   `staging` and `local` are both fine. If you see `production`, change `APP_ENV` in `.env` to `staging` and run both commands again.
 
 ### Step 6: Give the shop a public address
 
@@ -480,9 +494,9 @@ If the connection breaks during a refund, the shop asks Revolut whether the refu
      -H "Revolut-Api-Version: 2026-10-06"
    ```
 
-   **Expected:** one order with `"type": "refund"`, `"amount": 500` and your reference. If the list is empty, repeat the command every minute, and write down how long it took.
+   **Expected:** one order with `"type": "refund"`, `"amount": 500` and your reference. It should also have a `related_order_id`: the ID of the payment. The shop needs it to recognise the refund. If the list is empty, repeat the command every minute, and write down how long it took.
 
-   <!-- VERIFY: the list returns refunds by their reference, and how soon after the refund -->
+   <!-- VERIFY: the list returns refunds by their reference with related_order_id, and how soon after the refund -->
 
 5. Make the shop forget the answer, as if the connection had broken:
 
@@ -502,7 +516,7 @@ If the connection breaks during a refund, the shop asks Revolut whether the refu
    Checked 0, confirmed 0, failed 0.
    ```
 
-   **Expected:** the refund is `completed` or `processing`. `requested` means that the shop did not find it. If only the last line appears, the scheduler was faster and has already found it. That is fine.
+   **Expected:** the refund is `completed` or `processing`. `requested` or `refund check failed` means that the shop did not find it. If only the last line appears, the scheduler was faster and has already found it. That is fine.
 
 7. Reload the order, click **Refund payment** and enter `500` again.
 
@@ -599,9 +613,10 @@ Do this first, before you cancel orders or change to production keys. Production
 
 1. In `.env`, set `REVOLUT_ENABLED=false`.
 2. If you used a tunnel, set `APP_URL` and `TRUSTED_PROXIES` back to their old values. They are in `.env.backup`. If `TRUSTED_PROXIES` is not in that file, delete the line from `.env`.
-3. Run `php artisan config:clear`.
-4. If you used a tunnel, stop it and `php artisan serve` with `Ctrl+C` in their windows.
-5. Delete `.env.backup` when you no longer need it. It contains secrets.
+3. If you changed `APP_ENV`, put the old value back.
+4. Run `php artisan config:clear`.
+5. If you used a tunnel, stop it and `php artisan serve` with `Ctrl+C` in their windows.
+6. Delete `.env.backup` when you no longer need it. It contains secrets.
 
 **Expected:** Revolut Pay is no longer shown at checkout.
 
