@@ -29,6 +29,15 @@ final class RevolutServiceProvider extends ServiceProvider
             && filled(config('revolut.webhook_secret'));
     }
 
+    /**
+     * Whether a live shop is set up with the Revolut sandbox. Its payments bring no money, so
+     * they are neither offered nor accepted there.
+     */
+    public static function isSandboxOnProduction(): bool
+    {
+        return (bool) config('revolut.sandbox') && app()->isProduction();
+    }
+
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/../config/revolut.php', 'revolut');

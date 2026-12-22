@@ -23,7 +23,8 @@ final class RevolutPaymentMethod extends AbstractPaymentMethod implements Proces
     /** The value of `orders.payment_gateway_name`. */
     public const string GATEWAY = 'revolut';
 
-    private const string ATTEMPTS_KEY = 'revolut_attempts';
+    /** The key of the payment attempts in `orders.data`. */
+    public const string ATTEMPTS_KEY = 'revolut_attempts';
 
     public function getId(): int
     {
@@ -55,12 +56,17 @@ final class RevolutPaymentMethod extends AbstractPaymentMethod implements Proces
      */
     public function isActive(): bool
     {
-        return parent::isActive() && RevolutServiceProvider::isConfigured();
+        return parent::isActive() && $this->isUsable();
     }
 
     public function showOnFrontend(): bool
     {
-        return parent::showOnFrontend() && RevolutServiceProvider::isConfigured();
+        return parent::showOnFrontend() && $this->isUsable();
+    }
+
+    private function isUsable(): bool
+    {
+        return RevolutServiceProvider::isConfigured() && !RevolutServiceProvider::isSandboxOnProduction();
     }
 
     /**
@@ -167,7 +173,20 @@ final class RevolutPaymentMethod extends AbstractPaymentMethod implements Proces
     }
 
     /**
-     * Saves $remote as an open attempt and as the order's current gateway order.
+     * Whether an attempt from attemptsFor() was made with the keys in use now. The current keys
+     * cannot see any other attempt, and a sandbox attempt never counts on a live shop.
+     *
+     * @param  array{sandbox: bool, ...}  $attempt
+     */
+    public function isOfThisEnvironment(array $attempt): bool
+    {
+        return $attempt['sandbox'] === (bool) config('revolut.sandbox')
+            && !RevolutServiceProvider::isSandboxOnProduction();
+    }
+
+    /**
+     * Saves $remote as an open attempt and as the order's current gateway order. This also
+     * touches the order's `updated_at`, by which `revolut:reconcile` finds it.
      *
      * @param  int  $amount  the amount asked for, in minor units of $currency
      *

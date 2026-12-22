@@ -84,7 +84,7 @@ final class StartRevolutPayment
         $reusable = null;
 
         foreach (array_reverse($this->paymentMethod->attemptsFor($order), true) as $revolutOrderId => $attempt) {
-            if ($attempt['sandbox'] !== (bool) config('revolut.sandbox')) {
+            if (!$this->paymentMethod->isOfThisEnvironment($attempt)) {
                 $this->skipOtherEnvironment($order, $revolutOrderId);
 
                 continue;

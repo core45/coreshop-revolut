@@ -67,6 +67,8 @@ final class RevolutReturnController extends Controller
      * order, not from the ConfirmationResult: the webhook may have confirmed it meanwhile, and
      * a recorded payment does not mean that the order is still marked paid.
      *
+     * Attempts of the other environment are left out: the current keys cannot see them.
+     *
      * @return RevolutPayController::NOTICE_*|null what to tell the customer, null when the order is paid
      */
     private function confirmOpenAttempts(
@@ -78,7 +80,7 @@ final class RevolutReturnController extends Controller
         $inProgress = false;
 
         foreach (array_reverse($paymentMethod->attemptsFor($order), true) as $revolutOrderId => $attempt) {
-            if ($attempt['closed']) {
+            if ($attempt['closed'] || !$paymentMethod->isOfThisEnvironment($attempt)) {
                 continue;
             }
 
@@ -126,7 +128,7 @@ final class RevolutReturnController extends Controller
     {
         $attempt = $paymentMethod->attemptsFor($order)[$revolutOrderId] ?? null;
 
-        return $attempt !== null && !$attempt['closed'];
+        return $attempt !== null && !$attempt['closed'] && $paymentMethod->isOfThisEnvironment($attempt);
     }
 
     private function toPayPage(Order $order, string $notice): RedirectResponse

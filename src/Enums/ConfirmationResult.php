@@ -18,7 +18,10 @@ enum ConfirmationResult
      */
     case AlreadyPaid;
 
-    /** The order was already paid by something else; this payment has to be refunded. */
+    /**
+     * The order was already paid by another payment or marked paid by hand, so a person has to
+     * decide whether this payment is refunded.
+     */
     case SecondPayment;
 
     /** Revolut does not report the attempt as paid, or the payment was fully refunded. */
@@ -30,6 +33,6 @@ enum ConfirmationResult
      */
     case Declined;
 
-    /** The attempt is unknown, or its payment does not match the order. */
+    /** The attempt is unknown or of another environment, or its payment does not match the order. */
     case Rejected;
 }

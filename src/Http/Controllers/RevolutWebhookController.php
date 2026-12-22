@@ -8,31 +8,43 @@ use App\Models\Order;
 use Core45\Revolut\Actions\ConfirmRevolutPayment;
 use Core45\Revolut\Enums\ConfirmationResult;
 use Core45\Revolut\Exceptions\RevolutApiException;
+use Core45\Revolut\Models\RevolutRefund;
 use Core45\Revolut\RevolutPaymentMethod;
 use Core45\Revolut\Services\RevolutSignatureVerifier;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
  * The Revolut webhook endpoint. The body only says which order to look at; whether it is
  * paid is decided by ConfirmRevolutPayment.
  *
- * 1. signature invalid or timestamp stale              400
- * 2. not an ORDER_COMPLETED event with an order id     204
- * 3. no such order                                     204, warning
- * 4. not a recorded payment attempt (e.g. a refund)    204, info; critical if it was one
- * 5. order soft-deleted                                204, critical; info if already recorded
- * 6. Revolut API error                                 503, error, so Revolut sends it again
- * 7. any ConfirmationResult                            204
+ * 1. body larger than MAX_BODY_BYTES                   413, before anything is computed
+ * 2. signature invalid or timestamp stale              400, warning at most once a minute
+ * 3. not an ORDER_COMPLETED event with an order id     204
+ * 4. a refund this shop made                           204, info
+ * 5. no such order                                     204, warning
+ * 6. not a recorded payment attempt                    204, info; critical if it was one
+ * 7. order soft-deleted                                204, critical; info if already recorded
+ * 8. Revolut API error                                 503, error, so Revolut sends it again
+ * 9. any ConfirmationResult                            204
  *
- * Everything a repeated delivery cannot change is acknowledged. Never log the raw body or
- * the signature header.
+ * A refund is a Revolut order of its own and reports through the same event. Its reference is
+ * the idempotency key of the refund, not the order uuid.
+ *
+ * Everything a repeated delivery cannot change is acknowledged. Valid deliveries are never
+ * throttled. Never log the raw body, the signature header or an idempotency key.
  */
 final class RevolutWebhookController extends Controller
 {
     private const string ORDER_COMPLETED = 'ORDER_COMPLETED';
+
+    /** An event is a few hundred bytes. */
+    private const int MAX_BODY_BYTES = 65536;
+
+    private const int SIGNATURE_WARNING_SECONDS = 60;
 
     public function __invoke(
         Request $request,
@@ -40,8 +52,16 @@ final class RevolutWebhookController extends Controller
         RevolutPaymentMethod $paymentMethod,
         ConfirmRevolutPayment $confirmPayment,
     ): Response {
+        if ((int) $request->headers->get('Content-Length', '0') > self::MAX_BODY_BYTES
+            || strlen($request->getContent()) > self::MAX_BODY_BYTES) {
+            return response()->noContent(413);
+        }
+
         if (!$verifier->isValid($request)) {
-            Log::warning('Revolut webhook: signature verification failed');
+            // Anyone can call this address, so refused calls must not fill the log.
+            if (Cache::add('revolut:webhook:signature-warning', true, self::SIGNATURE_WARNING_SECONDS)) {
+                Log::warning('Revolut webhook: signature verification failed');
+            }
 
             return response()->noContent(400);
         }
@@ -55,7 +75,19 @@ final class RevolutWebhookController extends Controller
             return response()->noContent();
         }
 
-        $order = $this->findOrder($this->stringOrNull($payload['merchant_order_ext_ref'] ?? null), $revolutOrderId);
+        $reference = $this->stringOrNull($payload['merchant_order_ext_ref'] ?? null);
+        $refund = $this->findRefund($reference, $revolutOrderId);
+
+        if ($refund instanceof RevolutRefund) {
+            Log::info('Revolut webhook: a refund made by the shop is completed', [
+                'order' => $refund->orderNumber(),
+                'revolut_order_id' => $revolutOrderId,
+            ]);
+
+            return response()->noContent();
+        }
+
+        $order = $this->findOrder($reference, $revolutOrderId);
 
         if (!$order instanceof Order) {
             Log::warning('Revolut webhook: no matching order', ['revolut_order_id' => $revolutOrderId]);
@@ -104,6 +136,20 @@ final class RevolutWebhookController extends Controller
         }
 
         return response()->noContent();
+    }
+
+    /**
+     * By its Revolut id, or by its reference while the answer that names the id is not saved.
+     */
+    private function findRefund(?string $reference, string $revolutOrderId): ?RevolutRefund
+    {
+        $query = RevolutRefund::query()->where('refund_id', $revolutOrderId);
+
+        if ($reference !== null) {
+            $query->orWhere('idempotency_key', $reference);
+        }
+
+        return $query->first();
     }
 
     /**

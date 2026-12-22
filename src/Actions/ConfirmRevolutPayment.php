@@ -13,6 +13,7 @@ use Core45\Revolut\Enums\RevolutOrderState;
 use Core45\Revolut\Exceptions\RevolutApiException;
 use Core45\Revolut\RevolutPaymentMethod;
 use Core45\Revolut\Support\LatePaymentCondition;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -21,14 +22,18 @@ use Illuminate\Support\Facades\Log;
  *
  * What it decides on comes from the Merchant API and the order row, never from the caller.
  * The amount, currency and late-payment checks read a refreshed row, not a locked one; only
- * the "already paid" check inside MarkOrderAsPaid holds the lock. Never call this inside a
- * transaction: MarkOrderAsPaid sends its event after its own commit.
+ * the "already paid" check inside MarkOrderAsPaid holds the lock. An order edited in between
+ * stays paid and is reported. Never call this inside a transaction: MarkOrderAsPaid sends its
+ * event after its own commit.
  *
  * An attempt that can never pay the order any more (cancelled, failed or fully refunded at
  * Revolut) is closed on the way.
  */
 final class ConfirmRevolutPayment
 {
+    /** How long a payment for an already paid order is not reported again. */
+    private const int REPORTED_DAYS = 30;
+
     public function __construct(
         private readonly RevolutClient $client,
         private readonly RevolutPaymentMethod $paymentMethod,
@@ -36,13 +41,24 @@ final class ConfirmRevolutPayment
     ) {}
 
     /**
+     * @param  bool  $repeatReport  whether to log again that a paid order got this payment too
+     *
      * @throws RevolutApiException when Revolut cannot be asked; nothing was decided
      */
-    public function handle(Order $order, string $revolutOrderId): ConfirmationResult
+    public function handle(Order $order, string $revolutOrderId, bool $repeatReport = false): ConfirmationResult
     {
         $attempt = $this->paymentMethod->attemptsFor($order)[$revolutOrderId] ?? null;
 
         if ($attempt === null) {
+            return ConfirmationResult::Rejected;
+        }
+
+        if (!$this->paymentMethod->isOfThisEnvironment($attempt)) {
+            Log::warning('Revolut: the payment attempt belongs to another environment, not confirmed', [
+                'order' => $order->uuid,
+                'revolut_order_id' => $revolutOrderId,
+            ]);
+
             return ConfirmationResult::Rejected;
         }
 
@@ -72,7 +88,7 @@ final class ConfirmRevolutPayment
         // The order may have changed while Revolut was answering.
         $order->refresh();
 
-        $recorded = $this->recordedResult($order, $remote);
+        $recorded = $this->recordedResult($order, $remote, $repeatReport);
 
         if ($recorded !== null) {
             return $recorded;
@@ -84,13 +100,13 @@ final class ConfirmRevolutPayment
             return $this->reject($order, $remote, $attempt, $failedCheck);
         }
 
-        return $this->confirm($order, $remote, $attempt);
+        return $this->confirm($order, $remote, $attempt, $repeatReport);
     }
 
     /**
      * @param  array{token: string, amount: int, currency: string, created_at: string, closed: bool, sandbox: bool}  $attempt
      */
-    private function confirm(Order $order, RevolutOrder $remote, array $attempt): ConfirmationResult
+    private function confirm(Order $order, RevolutOrder $remote, array $attempt, bool $repeatReport): ConfirmationResult
     {
         // Read before handle(), which marks the model paid; reported only once it records.
         $latePaymentCondition = LatePaymentCondition::for($order);
@@ -115,6 +131,7 @@ final class ConfirmRevolutPayment
 
                 if ($order->paid && self::recordedOrderId($order) === $remote->id) {
                     $this->logLatePayment($order, $remote, $latePaymentCondition);
+                    $this->logChangedOrder($order, $remote);
                 }
             } catch (\Throwable $refreshException) {
                 report($refreshException);
@@ -127,15 +144,35 @@ final class ConfirmRevolutPayment
             // handle() leaves the model as it was when another worker was first.
             $order->refresh();
 
-            return $this->recordedResult($order, $remote)
+            return $this->recordedResult($order, $remote, $repeatReport)
                 ?? $this->reject($order, $remote, $attempt, 'order_deleted');
         }
 
         Log::info('Revolut: payment accepted', $this->context($order, $remote));
 
         $this->logLatePayment($order, $remote, $latePaymentCondition);
+        $this->logChangedOrder($order, $remote);
 
         return ConfirmationResult::Confirmed;
+    }
+
+    /**
+     * MarkOrderAsPaid locks the row after the amounts were compared, so the order may have been
+     * edited in between. $order holds the row as it was stored with the payment. The money has
+     * been taken, so the payment stays recorded.
+     */
+    private function logChangedOrder(Order $order, RevolutOrder $remote): void
+    {
+        $orderAmount = $this->orderAmount($order);
+        $orderCurrency = $this->paymentMethod->orderCurrency($order);
+
+        if ($orderAmount !== $remote->amount || $orderCurrency !== $remote->currency) {
+            Log::critical('Revolut: the order changed while its payment was being recorded, compare the amounts', [
+                ...$this->context($order, $remote),
+                'order_amount' => $orderAmount,
+                'order_currency' => $orderCurrency,
+            ]);
+        }
     }
 
     /**
@@ -219,13 +256,13 @@ final class ConfirmRevolutPayment
 
     /**
      * The result when this payment is already recorded, was fully refunded, or the order is
-     * paid by another one; null when the payment is still to be confirmed.
+     * paid in another way; null when the payment is still to be confirmed.
      *
      * A recorded payment counts even on an unpaid order: staff may set a refunded order back
      * to unpaid, and its old payment must not pay it again. A fully refunded payment pays
      * nothing, because the shop no longer holds the money.
      */
-    private function recordedResult(Order $order, RevolutOrder $remote): ?ConfirmationResult
+    private function recordedResult(Order $order, RevolutOrder $remote, bool $repeatReport): ?ConfirmationResult
     {
         $recordedId = self::recordedOrderId($order);
 
@@ -252,12 +289,40 @@ final class ConfirmRevolutPayment
             return null;
         }
 
+        $this->reportPaidOrder($order, $remote, $recordedId, $repeatReport);
+
+        return ConfirmationResult::SecondPayment;
+    }
+
+    /**
+     * Logs once per payment that a paid order got this one too: the webhook, the return page and
+     * every reconcile run come here.
+     *
+     * Without a recorded Revolut payment the order was marked paid by hand or by another
+     * gateway. Staff may have done that because they saw this very payment, so the log must
+     * not tell them to refund it.
+     */
+    private function reportPaidOrder(Order $order, RevolutOrder $remote, ?string $recordedId, bool $repeatReport): void
+    {
+        $isFirst = Cache::add('revolut:reported:'.($recordedId ?? 'none').':'.$remote->id, true, now()->addDays(self::REPORTED_DAYS));
+
+        if (!$isFirst && !$repeatReport) {
+            return;
+        }
+
+        if ($recordedId === null) {
+            Log::critical(
+                'Revolut: payment completed for an order that was marked paid in another way, check whether it is the same money before you refund it',
+                $this->context($order, $remote),
+            );
+
+            return;
+        }
+
         Log::critical('Revolut: second payment for an already paid order, refund it', [
             ...$this->context($order, $remote),
             'recorded_revolut_order_id' => $recordedId,
         ]);
-
-        return ConfirmationResult::SecondPayment;
     }
 
     private function isFullyRefunded(RevolutOrder $remote): bool

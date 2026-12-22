@@ -25,7 +25,9 @@ Route::post(RevolutServiceProvider::WEBHOOK_PATH, RevolutWebhookController::clas
 
 // Opened by the customer's browser: these need the session and the CSRF token.
 Route::middleware('web')->group(function (): void {
-    Route::get('payment/revolut/pay/{order}', [RevolutPayController::class, 'show'])->name('revolut.pay');
+    Route::get('payment/revolut/pay/{order}', [RevolutPayController::class, 'show'])
+        ->middleware('throttle:30,1,revolut-pay')
+        ->name('revolut.pay');
     Route::post('payment/revolut/pay/{order}/attempt', [RevolutPayController::class, 'attempt'])
         ->middleware('throttle:20,1,revolut-attempt')
         ->name('revolut.attempt');
