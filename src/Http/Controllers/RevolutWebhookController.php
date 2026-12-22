@@ -113,7 +113,7 @@ final class RevolutWebhookController extends Controller
                 return response()->noContent();
             }
 
-            Log::critical('Revolut webhook: payment completed for a deleted order, refund it or restore the order', $context);
+            $confirmPayment->reportDeletedOrder($order, $revolutOrderId);
 
             return response()->noContent();
         }

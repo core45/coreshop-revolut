@@ -326,6 +326,24 @@ final readonly class ConfirmRevolutPayment
     }
 
     /**
+     * Logs once per payment that it was made for a deleted order. Such a payment is never
+     * confirmed, so the webhook and every reconcile run come here instead.
+     *
+     * @param  bool  $repeatReport  whether to log it again
+     */
+    public function reportDeletedOrder(Order $order, string $revolutOrderId, bool $repeatReport = false): void
+    {
+        $isFirst = Cache::add('revolut:reported:deleted:'.$revolutOrderId, true, now()->addDays(self::REPORTED_DAYS));
+
+        if ($isFirst || $repeatReport) {
+            Log::critical('Revolut webhook: payment completed for a deleted order, refund it or restore the order', [
+                'order' => $order->uuid,
+                'revolut_order_id' => $revolutOrderId,
+            ]);
+        }
+    }
+
+    /**
      * @return array{order: string|null, revolut_order_id: string, paid_amount: int|null, paid_currency: string|null}
      */
     private function context(Order $order, RevolutOrder $remote): array

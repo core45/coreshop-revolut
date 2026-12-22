@@ -107,7 +107,8 @@ final class ReconcileRevolutPaymentsCommand extends Command
 
     /**
      * Only its attempts decide whether an order is looked at. One that is paid already, or was
-     * moved to another payment method, may still get the money of an open attempt.
+     * moved to another payment method, may still get the money of an open attempt. So may a
+     * deleted one, whose payment is reported and never confirmed.
      *
      * The window counts from the attempt, because an old order can be paid today. Recording an
      * attempt touches the order, so `updated_at` leaves out the orders without a new one.
@@ -120,7 +121,7 @@ final class ReconcileRevolutPaymentsCommand extends Command
         $window = is_numeric($hours) ? (int) $hours : (int) config('revolut.reconcile_hours', 336);
         $since = $uuid === null ? CarbonImmutable::now()->subHours($window) : null;
 
-        $query = Order::query()->whereNotNull('data->'.RevolutPaymentMethod::ATTEMPTS_KEY);
+        $query = Order::query()->withTrashed()->whereNotNull('data->'.RevolutPaymentMethod::ATTEMPTS_KEY);
 
         if ($since === null) {
             $query->where('uuid', $uuid);
@@ -216,9 +217,14 @@ final class ReconcileRevolutPaymentsCommand extends Command
         $rejectionKey = $this->rejectionKey($order, $attemptId);
 
         try {
-            $result = !$repeatReport && Cache::has($rejectionKey) && $this->isStillPaid($client->getOrder($attemptId), $attemptId)
-                ? ConfirmationResult::Rejected
-                : $confirmPayment->handle($order, $attemptId, $repeatReport);
+            if ($order->trashed() && $this->isStillPaid($client->getOrder($attemptId), $attemptId)) {
+                $confirmPayment->reportDeletedOrder($order, $attemptId, $repeatReport);
+                $result = ConfirmationResult::Rejected;
+            } else {
+                $result = !$repeatReport && Cache::has($rejectionKey) && $this->isStillPaid($client->getOrder($attemptId), $attemptId)
+                    ? ConfirmationResult::Rejected
+                    : $confirmPayment->handle($order, $attemptId, $repeatReport);
+            }
         } catch (RevolutApiException $exception) {
             if ($exception->httpStatus !== 404) {
                 throw $exception;
@@ -233,8 +239,10 @@ final class ReconcileRevolutPaymentsCommand extends Command
             return ConfirmationResult::NotPaid;
         }
 
-        // Also rejected: an answer about another order, which says nothing about this one.
-        if ($result === ConfirmationResult::Rejected && $this->isStillPaid($client->getOrder($attemptId), $attemptId)) {
+        // Also rejected: an answer about another order, which says nothing about this one, and
+        // a deleted order, whose payment has to be confirmed once the order is restored.
+        if ($result === ConfirmationResult::Rejected && !$order->trashed()
+            && $this->isStillPaid($client->getOrder($attemptId), $attemptId)) {
             Cache::put($rejectionKey, true, now()->addDays(self::REJECTION_DAYS));
         }
 
