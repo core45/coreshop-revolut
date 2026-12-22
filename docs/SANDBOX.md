@@ -7,18 +7,36 @@ This guide is for someone who has never used a payment sandbox. You need no appr
 **You need:**
 
 - an email address and a phone number;
-- a **test copy** of your shop, on your own computer or on a test server;
-- the package installed in that copy. See [Install](../README.md#install) in the README.
+- a **test copy** of your shop, on your own computer or on a test server. See the next section;
+- the package installed in that copy. Do [Install](../README.md#install) in the README, including the shop duties.
 
-> **Do not use your live shop.** In sandbox mode anyone can "pay" with a public test card, and the shop treats the order as paid.
+> **Do not use a shop that is open to customers.** In sandbox mode anyone can "pay" with a public test card, and the shop treats the order as paid. A new shop that is not open yet is fine.
+
+## Get a test copy of the shop
+
+A test copy is a second installation of the shop. It must never touch the real shop, its customers or its money. If you have none, send this text to your developer or hosting company:
+
+```text
+Please make a test copy of our Coreshop shop, on a test server with its own public
+https address (or on my computer).
+- It needs its own database, not the one of the live shop.
+- No emails to customers: set MAIL_MAILER=log.
+- No live keys: remove the live keys of payment, delivery, invoice and other services.
+- Its own APP_URL.
+- Not open to search engines.
+- If it is behind a password, leave /payment/revolut/webhook open. Revolut has no password.
+Please give me an admin login, and a way to edit .env and run commands.
+```
+
+> **A copied database contains real customers.** Protect it like the live shop, and delete it when you no longer need it. Better: ask for a copy without customers and orders.
 
 ## Contents
 
+- [Get a test copy of the shop](#get-a-test-copy-of-the-shop)
 - [Part A: Create the sandbox](#part-a-create-the-sandbox)
 - [Part B: Connect the shop](#part-b-connect-the-shop)
 - [Part C: Run the tests](#part-c-run-the-tests)
-- [Part D: Automated tests](#part-d-automated-tests)
-- [Part E: Finish](#part-e-finish)
+- [Part D: Finish](#part-d-finish)
 
 ## Part A: Create the sandbox
 
@@ -66,7 +84,9 @@ If you signed up directly before, open the [API Console](https://developer.revol
 
 ## Part B: Connect the shop
 
-Run all commands in the folder of your test shop.
+Run all commands in the folder of your **test** shop. In the examples, replace the shop address with your own.
+
+A **webhook** is a message that Revolut sends to your shop when an order is paid. The shop needs your two keys and one **webhook secret**, which proves that a webhook is really from Revolut.
 
 ### Step 5: Fill in the settings
 
@@ -89,15 +109,15 @@ Run all commands in the folder of your test shop.
    REVOLUT_WEBHOOK_SECRET=
    ```
 
-Leave the last line empty. You get this value in step 7.
+Leave the last line empty. You get the webhook secret in step 7.
 
 ### Step 6: Give the shop a public address
 
-Revolut must be able to send messages to your shop. It cannot reach an address that exists only on your computer, such as `https://myshop.test`. It also refuses `localhost` and plain IP addresses.
+Revolut must be able to send webhooks to your shop. It cannot reach an address that exists only on your computer, such as `https://myshop.test`. It also refuses `localhost` and plain IP addresses.
 
-**Your test shop is already on the internet, with `https`?** Put its address in `APP_URL` and go to [step 7](#step-7-register-the-webhook).
+**Is your test shop on a test server, with its own `https` address?** Put that address in `APP_URL` in `.env`, run `php artisan config:clear` and go to [step 7](#step-7-register-the-webhook). You need no tunnel.
 
-**Your test shop is on your own computer?** Use a tunnel. A tunnel gives your computer a temporary public address. This example uses Cloudflare's free tunnel, which needs no account.
+**Is your test shop on your own computer?** Use a tunnel. A tunnel gives your computer a temporary public address. This example uses Cloudflare's free tunnel, which needs no account.
 
 > While the tunnel runs, anyone who knows the address can open your test shop, including its admin login. Use test data only, and stop the tunnel when you finish.
 
@@ -136,14 +156,14 @@ Revolut must be able to send messages to your shop. It cannot reach an address t
    INF +--------------------------------------------------------------------------------------------+
    ```
 
-4. Copy that address into `.env`. Change these two existing lines:
+4. Put that address in `.env`. Change these two lines. If one is missing, add it:
 
    ```dotenv
    APP_URL=https://random-words-here.trycloudflare.com
    TRUSTED_PROXIES=127.0.0.1
    ```
 
-   `APP_URL` gives Revolut the address for its messages. `TRUSTED_PROXIES` tells the shop that visitors arrive through the tunnel over `https`. Without it, the return links may start with `http://`.
+   `APP_URL` gives Revolut the address for its webhooks. `TRUSTED_PROXIES` tells the shop that visitors arrive through the tunnel over `https`. Without it, the return links may start with `http://`. In [Part D](#part-d-finish) you put the old values back.
 
 5. Open a **third** terminal, for all other commands, and load the settings:
 
@@ -167,11 +187,9 @@ Revolut must be able to send messages to your shop. It cannot reach an address t
 | An error page from Cloudflare | Check that `php artisan serve` is still running in the first window |
 | "Site not found" right after the start | Wait a minute and reload |
 
-**The address changes every time you start the tunnel.** After a restart, repeat points 4 and 5 and then step 7.
+**The address changes every time you start the tunnel.** After a restart, repeat points 4 and 5 and then step 7. You get a new webhook secret too.
 
 ### Step 7: Register the webhook
-
-A webhook is the message that Revolut sends when an order is paid.
 
 1. Register it:
 
@@ -180,14 +198,14 @@ A webhook is the message that Revolut sends when an order is paid.
    ```
 
    ```text
-   Webhook registered for https://random-words-here.trycloudflare.com/payment/revolut/webhook
+   Webhook registered for https://your-test-shop-address/payment/revolut/webhook
    Add this line to your .env file:
    REVOLUT_WEBHOOK_SECRET=wsk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
    ```
 
    If you see an error instead, see [Commands that fail](../README.md#commands-that-fail).
 
-2. Copy the whole last line over the empty `REVOLUT_WEBHOOK_SECRET=` line in `.env`.
+2. In `.env`, replace the whole `REVOLUT_WEBHOOK_SECRET=` line with the last printed line. After a tunnel restart the line is not empty: replace the old secret.
 3. In `.env`, switch the method on:
 
    ```dotenv
@@ -200,30 +218,9 @@ A webhook is the message that Revolut sends when an order is paid.
    php artisan config:clear
    ```
 
-5. Check that the shop answers. Use your own address:
-
-   ```bash
-   curl -s -o /dev/null -w "%{http_code}\n" -X POST https://random-words-here.trycloudflare.com/payment/revolut/webhook
-   ```
-
-   ```text
-   400
-   ```
-
-   `400` is correct. The shop received your test message and refused it, because it did not come from Revolut.
-
 ### Step 8: Checkpoint
 
-1. Check that all three keys are loaded:
-
-   ```bash
-   php artisan tinker --execute 'var_dump(Core45\Revolut\RevolutServiceProvider::isConfigured());'
-   ```
-
-   ```text
-   bool(true)
-   ```
-
+1. [Check the shop address](../README.md#step-1-check-the-shop-address) with your test address. The answer must be `400`. Then check that the keys are loaded, as in [Switch it on](../README.md#step-5-switch-it-on), point 2. The answer must be `bool(true)`.
 2. Open the shop at its public address, put a product in the cart and go to checkout.
 
    **You should see** Revolut Pay in the list of payment methods. If not, see [Revolut Pay is missing at checkout](../README.md#checkout-and-payment-page).
@@ -245,7 +242,12 @@ Leave this page open. You will use this order in test 1.
 | Your shop | The public address | What the customer sees |
 | Admin panel | The public address with `/admin`, then **Orders** | The **Paid** and **Status** columns |
 | Sandbox Merchant dashboard | <https://sandbox-business.revolut.com/merchant> | The payment and its amount |
-| First terminal window | The one with `php artisan serve` | Each request to the shop, including `/payment/revolut/webhook` |
+| **Request log** | See below | Each request to the shop, including `/payment/revolut/webhook` |
+
+**Where is the request log?**
+
+- **Own computer:** the first terminal window, with `php artisan serve`.
+- **Test server:** the access log of the web server. Look for **Access log** in the hosting panel, or ask the hosting company. If you cannot see it, skip the checks of the request log. The other checks are enough.
 
 **Test cards.** Use any three-digit CVV and any future date.
 
@@ -258,14 +260,14 @@ Leave this page open. You will use this order in test 1.
 
 **Tips:**
 
-- Use your own email address in test orders. The shop sends its normal order emails to it.
-- Write down the number of every test order. You need the list in [Part E](#part-e-finish).
+- Use your own email address in test orders. If the test shop sends emails, they come to you.
+- Write down the number of every test order. You need the list in [Part D](#part-d-finish).
 - For success tests, avoid order totals from 10.01 to 10.05. Some of them trigger a planned decline.
 - "Paid status" below means **Processing** for an order with goods to ship, and **Completed** for digital goods only.
 
 ### Overview
 
-Do the tests in this order. The steps for each one are below the table. The last test stops your tunnel.
+Do the tests in this order. The steps for each one are below the table. The last test makes the shop unreachable for a moment.
 
 | # | Test | The customer sees | Admin panel | Sandbox Merchant dashboard |
 |---|---|---|---|---|
@@ -275,11 +277,11 @@ Do the tests in this order. The steps for each one are below the table. The last
 | 4 | [Declined card, then retry](#test-4-declined-card-then-retry) | An error, then the order confirmation page | Not paid after the decline. Paid once after the retry | One completed payment. The declined try may be listed too |
 | 5 | [Customer cancels](#test-5-the-customer-cancels) | The payment page again, with a message | Not paid, status Pending. Paid after the retry | One completed payment after the retry |
 | 6 | [Declined account payment](#test-6-declined-account-payment) | An error, and the chance to pay again | Not paid, status Pending | No completed payment |
-| 7 | [Message without a return](#test-7-the-message-arrives-but-the-customer-does-not-return) | Nothing, the tab is closed | Paid: green tick. Paid status | One completed payment |
+| 7 | [Webhook without a return](#test-7-the-webhook-arrives-but-the-customer-does-not-return) | Nothing, the tab is closed | Paid: green tick. Paid status | One completed payment |
 | 8 | [Two tabs](#test-8-two-tabs) | First tab: order confirmation page. Second tab: no second payment | Paid once | **One** completed payment, not two |
 | 9 | [Refunds](#test-9-refunds) | Nothing | Refund messages. The order status does not change | The refunds, with the full amount returned |
 | 10 | [Every currency](#test-10-every-shop-currency) | Order confirmation page, correct currency | Paid: green tick, for each order | One completed payment in each currency |
-| 11 | [Missed message](#test-11-the-message-is-missed) | The return page does not load | Not paid, then paid after the command | One completed payment |
+| 11 | [Missed webhook](#test-11-the-webhook-is-missed) | The return page does not load | Not paid, then paid after the command | One completed payment |
 
 <!-- VERIFY: wording of states in the sandbox Merchant dashboard for payments and refunds -->
 
@@ -291,7 +293,7 @@ Do the tests in this order. The steps for each one are below the table. The last
 4. Enter an invented first name and last name, and an email address.
 5. Confirm the payment.
 
-**Expected:** the shop shows the order confirmation page. The order is paid. In the first terminal window you see a request to `/payment/revolut/webhook`.
+**Expected:** the shop shows the order confirmation page. The order is paid. The request log shows a request to `/payment/revolut/webhook`.
 
 If the order stays unpaid, stop here and see [Confirmation of payments](../README.md#confirmation-of-payments). The other tests need this one to work.
 
@@ -377,14 +379,14 @@ Revolut declines account payments with certain amounts on purpose. **Revolut doc
 
 If your shop does not use GBP, do the test in your currency and note what happened. Test 4 already proves that the shop handles a refusal.
 
-### Test 7: The message arrives, but the customer does not return
+### Test 7: The webhook arrives, but the customer does not return
 
 Many customers close the browser right after paying. The order must become paid anyway.
 
-1. Place a new order and click the Revolut Pay button.
+1. Place a new order. If the scheduler runs on this shop, wait until just after a quarter hour, for example 12:01 or 12:16. Otherwise its check could confirm the payment instead of the webhook. Then click the Revolut Pay button.
 2. Pay with `4929420573595709`. **Close the browser tab as soon as you confirm the payment,** before the shop appears.
 3. Wait a minute.
-4. Look at the first terminal window. You should see a request to `/payment/revolut/webhook`.
+4. Look at the request log. You should see a request to `/payment/revolut/webhook`.
 5. Open the order in the admin panel.
 
 **Expected:** the order is paid, although nobody returned to the shop.
@@ -462,24 +464,22 @@ Then refund one order in a **foreign** currency:
 1. Try a partial amount. **Expected:** the shop refuses. Partial refunds work only in the main currency.
 2. Leave the filled-in amount and confirm. **Expected:** the full amount goes back in the foreign currency.
 
-### Test 11: The message is missed
+### Test 11: The webhook is missed
 
-Sometimes a message is lost, for example when the server is down. The shop must find the payment later.
-
-Do this test last, because it stops the tunnel.
+Sometimes a webhook is lost, for example when the server is down. The shop must find the payment later. In this test you make the shop unreachable on purpose. Do it last.
 
 1. Place a new order. Write down its UUID. It is the last part of the payment page address.
 2. Click the Revolut Pay button and fill in card `4929420573595709`, but **do not confirm yet**.
-3. In the **second** terminal window, press `Ctrl+C`. The tunnel stops, so Revolut can no longer reach your shop.
+3. Make the shop unreachable:
+
+   - **Own computer:** in the second terminal window, press `Ctrl+C`. The tunnel stops.
+   - **Test server:** run `php artisan down`. The shop now answers every visitor and every webhook with error 503.
+
 4. Confirm the payment.
 
-   **Expected:** Revolut accepts the payment. The return page does not load, because the tunnel is off.
+   **Expected:** Revolut accepts the payment. The return page shows an error, because the shop is unreachable.
 
-5. Open the admin panel at `http://127.0.0.1:8000/admin`. Log in again if asked.
-
-   **Expected:** the order is **not** paid. If you cannot log in at this address, continue. The next point shows the same thing.
-
-6. In the third terminal window, run this with your UUID:
+5. In the shop folder, run this with your UUID. It works although the shop is unreachable:
 
    ```bash
    php artisan revolut:reconcile ORDER-UUID
@@ -490,74 +490,24 @@ Do this test last, because it stops the tunnel.
    Checked 1, confirmed 1, failed 0.
    ```
 
-   The order was unpaid until now, and the command confirmed it.
+   **Expected:** `confirmed 1`. The order was unpaid until now, and the command found the payment.
 
-7. Reload the order, if you could log in.
+6. **Test server:** run `php artisan up`. Do not forget this, or the shop stays closed.
+7. Open the order in the admin panel. On your own computer, use `http://127.0.0.1:8000/admin`. If you cannot log in there, skip this point. The output in point 5 is enough.
 
-**Expected:** the order is paid. If the command shows `Checked 0`, the order was probably paid already, for example because the scheduler runs on your computer.
+**Expected:** the order is paid.
 
-To continue testing afterwards, start the tunnel again. It has a new address, so repeat points 3 to 6 of [step 6](#step-6-give-the-shop-a-public-address), and then [step 7](#step-7-register-the-webhook).
+If the command shows `Checked 0`, reload the order. It was probably paid before the shop became unreachable. Repeat the test.
 
-## Part D: Automated tests
+To continue testing on your own computer, start the tunnel again. It has a new address, so repeat points 3 to 6 of [step 6](#step-6-give-the-shop-a-public-address), and then [step 7](#step-7-register-the-webhook).
 
-The package itself contains no tests. Some shops have their own tests for it. Check:
+## Part D: Finish
 
-```bash
-ls tests/Feature/Payments/Revolut*Test.php
-```
-
-**"No such file" or "no matches found"?** Your shop has none. Go to [Part E](#part-e-finish).
-
-If files are listed:
-
-1. Check that the tests use a temporary database, and not your real one:
-
-   ```bash
-   grep -E 'DB_(CONNECTION|DATABASE)' phpunit.xml
-   ```
-
-   ```text
-           <env name="DB_CONNECTION" value="sqlite"/>
-           <env name="DB_DATABASE" value=":memory:"/>
-   ```
-
-   **If you do not see `:memory:`, stop and ask your developer.** Tests can delete everything in the database they use.
-
-2. Clear the config cache. Do not skip this: with a cached config the tests ignore the file you just checked.
-
-   ```bash
-   php artisan config:clear
-   ```
-
-3. Run the tests:
-
-   ```bash
-   php artisan test --compact tests/Feature/Payments --filter=Revolut
-   ```
-
-**A pass** ends with a line that contains only `passed`. The numbers change over time:
-
-```text
-  Tests:    358 passed (1525 assertions)
-```
-
-If the line contains `failed`, send the full output to your developer.
-
-These tests need no Revolut account, no keys and no internet. They use invented answers from Revolut. They do not replace the tests in Part C.
-
-## Part E: Finish
-
-### Clean up the test orders
-
-1. In the admin panel, open **Orders** and search for the email address you used in the tests.
-2. Compare the result with your list of test orders. **Work on one order at a time.** Never use a bulk delete.
-3. For each order, click **Edit**. In **Order History**, click **Update Status** and choose **Cancelled**. Leave the option to notify the customer off.
-4. Check the stock of the products you used. Paid test orders reduced it. Correct it by hand if this copy of the shop matters to you.
-5. Set the price of the test product from test 6 back.
+Do these steps in this order.
 
 ### Close open sandbox payments
 
-Do this before you change to production keys. Production keys cannot see sandbox payments, so anything still open would stay unfinished.
+Do this first, before you cancel orders or change to production keys. Production keys cannot see sandbox payments, so anything still open would stay unfinished.
 
 1. Wait 30 minutes after your last test. Unfinished payments expire at Revolut in that time.
 2. Run:
@@ -568,18 +518,27 @@ Do this before you change to production keys. Production keys cannot see sandbox
 
 **Expected:** the last line ends with `failed 0.` If a refund is still open, wait and run the command again.
 
+### Clean up the test orders
+
+1. In the admin panel, open **Orders** and search for the email address you used in the tests.
+2. Compare the result with your list of test orders. **Work on one order at a time.** Never use a bulk delete.
+3. For each order, click **Edit**. In **Order History**, click **Update Status** and choose **Cancelled**. Leave the option to notify the customer off.
+4. Check the stock of the products you used. Paid test orders reduced it. Correct it by hand if this copy of the shop matters to you.
+5. Set the price of the test product from test 6 back.
+
 ### Switch the method off
 
 1. In `.env`, set `REVOLUT_ENABLED=false`.
-2. If you used a tunnel, set `APP_URL` and `TRUSTED_PROXIES` back to their old values. They are in `.env.backup`.
+2. If you used a tunnel, set `APP_URL` and `TRUSTED_PROXIES` back to their old values. They are in `.env.backup`. If `TRUSTED_PROXIES` is not in that file, delete the line from `.env`.
 3. Run `php artisan config:clear`.
-4. Stop the tunnel and `php artisan serve` with `Ctrl+C` in their windows.
+4. If you used a tunnel, stop it and `php artisan serve` with `Ctrl+C` in their windows.
+5. Delete `.env.backup` when you no longer need it. It contains secrets.
 
 **Expected:** Revolut Pay is no longer shown at checkout.
 
 ### Delete old webhooks
 
-Each new tunnel address adds a webhook to your sandbox account. Revolut allows at most 10. The package lists them but does not delete them.
+Each new shop address, also each new tunnel address, adds a webhook to your sandbox account. Revolut allows at most 10. The package lists them but does not delete them.
 
 1. See the list:
 
@@ -608,7 +567,7 @@ Each new tunnel address adds a webhook to your sandbox account. Revolut allows a
 
    A number that starts with `2` means success. `401` means a wrong key. `404` means a wrong ID.
 
-   For a production webhook, use `https://merchant.revolut.com` and the production key. **Do not delete the webhook of your live shop**, or it gets no more messages.
+   For a production webhook, use `https://merchant.revolut.com` and the production key. **Do not delete the webhook of your live shop**, or it gets no more webhooks.
 
 4. Remove the key from the terminal:
 
@@ -628,11 +587,11 @@ Each new tunnel address adds a webhook to your sandbox account. Revolut allows a
 | 4 | Declined card, then retry | ☐ | ☐ | |
 | 5 | The customer cancels | ☐ | ☐ | |
 | 6 | Declined account payment | ☐ | ☐ | ☐ no GBP |
-| 7 | The message arrives without a return | ☐ | ☐ | |
+| 7 | The webhook arrives without a return | ☐ | ☐ | |
 | 8 | Two tabs | ☐ | ☐ | |
 | 9 | Refunds | ☐ | ☐ | |
 | 10 | Every shop currency | ☐ | ☐ | ☐ one currency |
-| 11 | The message is missed | ☐ | ☐ | |
+| 11 | The webhook is missed | ☐ | ☐ | |
 
 **Everything passed?** Continue with [Go live](../README.md#go-live).
 

@@ -2,38 +2,40 @@
 
 `core45/coreshop-revolut` adds **Revolut Pay** to a Coreshop shop, as payment method **ID 14**.
 
-This guide starts from zero. You do not need a Revolut account to begin. You can build and test everything with pretend money first, and open the real account in the meantime.
-
-**Which part do you need?**
+This guide is for shop owners and starts from zero. You do not need a Revolut account to begin. You can test everything with pretend money first, and open the real account in the meantime.
 
 | You are here | Go to |
 |---|---|
 | I have no Revolut account | [Register with Revolut](#register-with-revolut) |
-| I want to test without real money | [Create a sandbox account](#create-a-sandbox-account) |
+| I want to test without real money | [docs/SANDBOX.md](docs/SANDBOX.md) |
 | I already have keys | [Quick start](#quick-start) |
 | My tests passed and I want real payments | [Go live](#go-live) |
 | I need to refund a customer | [Refund a payment](#refund-a-payment) |
 | Something does not work | [Troubleshooting](#troubleshooting) |
+| I am a developer | [docs/DEVELOPERS.md](docs/DEVELOPERS.md) |
 
 ## Contents
 
 1. [What you get](#what-you-get)
 2. [Quick start](#quick-start)
 3. [Register with Revolut](#register-with-revolut)
-4. [Create a sandbox account](#create-a-sandbox-account)
-5. [Get the keys](#get-the-keys)
-6. [Install](#install)
-7. [Configure](#configure)
-8. [Test a payment in the sandbox](#test-a-payment-in-the-sandbox)
-9. [Go live](#go-live)
-10. [Daily use](#daily-use)
-11. [How it works](#how-it-works)
-12. [Troubleshooting](#troubleshooting)
-13. [Reference](#reference)
+4. [Get the keys](#get-the-keys)
+5. [Install](#install)
+6. [Configure](#configure)
+7. [Test in the sandbox](#test-in-the-sandbox)
+8. [Go live](#go-live)
+9. [Daily use](#daily-use)
+   - [Refund a payment](#refund-a-payment)
+   - [Exceptions and what to do](#exceptions-and-what-to-do)
+   - [Find problems](#find-problems)
+10. [Troubleshooting](#troubleshooting)
+11. [Reference](#reference)
 
 ## What you get
 
-The customer chooses Revolut Pay at checkout and lands on a payment page in your shop. The page shows the amount and one Revolut Pay button. The customer pays with a Revolut account, or with a card as a guest. The shop then asks Revolut whether the money arrived, and only then marks the order as paid.
+The customer chooses Revolut Pay at checkout and lands on a payment page in your shop. The page shows the amount and one Revolut Pay button. The customer pays with a Revolut account, or with a card as a guest.
+
+When an order is paid, Revolut sends a message to your shop. This message is called a **webhook**. The shop then asks Revolut whether the money really arrived, and only then marks the order as paid. Card numbers never reach your shop.
 
 <!-- SCREENSHOT: docs/images/payment-page.png -->
 
@@ -48,50 +50,24 @@ The customer chooses Revolut Pay at checkout and lands on a payment page in your
 
 **Requirements:**
 
-- a Coreshop shop on PHP 8.4 or newer and Laravel 13;
+- a Coreshop shop on PHP 8.4 or newer and Laravel 13. The package does not work in other Laravel shops;
 - `core45/coreshop-payments-core` 1.2 or newer;
 - a public `https` address, so that Revolut can reach the shop;
-- someone who can run commands in the shop folder and edit its `.env` file.
-
-This package works only inside a Coreshop shop. It is not a general Laravel package.
+- someone who can run commands in the shop folder and edit its `.env` file. If that is not you, give this guide to your developer or hosting company.
 
 ## Quick start
 
-For readers who already have **sandbox** keys and a shop with a public `https` address. Everyone else: start at [Register with Revolut](#register-with-revolut).
+This is the whole path on one page. Each step links to the details. Start on a [test copy of the shop](docs/SANDBOX.md#get-a-test-copy-of-the-shop), not on the live one.
 
-Use a test copy of the shop, not the live one. In sandbox mode anyone can "pay" with a public test card.
-
-1. Install the package. Run this in the shop folder:
-
-   ```bash
-   composer config repositories.coreshop-payments-core vcs https://github.com/core45/coreshop-payments-core
-   composer config repositories.coreshop-revolut vcs https://github.com/core45/coreshop-revolut
-   composer require core45/coreshop-payments-core:^1.2 core45/coreshop-revolut:^1.0
-   php artisan migrate
-   ```
-
-2. Add this to `.env`, with your own two keys:
-
-   ```dotenv
-   REVOLUT_ENABLED=false
-   REVOLUT_SANDBOX=true
-   REVOLUT_SECRET_KEY=your-sandbox-secret-key
-   REVOLUT_PUBLIC_KEY=your-sandbox-public-key
-   REVOLUT_WEBHOOK_SECRET=
-   ```
-
-3. Check that `APP_URL` in `.env` is the public `https` address of this shop.
-4. Load the new settings and register the webhook:
-
-   ```bash
-   php artisan config:clear
-   php artisan revolut:webhook
-   ```
-
-5. The command prints a line that starts with `REVOLUT_WEBHOOK_SECRET=`. Copy it over the empty line in `.env`.
-6. Switch the method on: set `REVOLUT_ENABLED=true`.
-7. Run `php artisan config:clear` again.
-8. Place an order, choose **Revolut Pay**, then **Checkout as a guest**. Pay with card `4929420573595709`, any three-digit CVV and any future date.
+1. [Create a sandbox account and copy its two keys](docs/SANDBOX.md#part-a-create-the-sandbox).
+2. [Back up the database and install the package](#install-step-1-back-up-the-database).
+3. [Check the shop duties](#install-step-4-check-the-shop-duties). Without them the payment button may not appear.
+4. [Check the shop address](#step-1-check-the-shop-address).
+5. [Put the two keys in `.env`](#step-2-fill-in-the-settings), with `REVOLUT_ENABLED=false`.
+6. [Register the webhook](#step-3-register-the-webhook) and copy its secret into `.env`.
+7. [Check the scheduler](#step-4-check-the-scheduler).
+8. [Switch Revolut Pay on](#step-5-switch-it-on).
+9. [Pay a test order](docs/SANDBOX.md#test-1-first-successful-payment).
 
 **It worked if** the shop shows its order confirmation page and the order is marked **Paid** in the admin panel. If not, go to [Troubleshooting](#troubleshooting).
 
@@ -106,15 +82,15 @@ You need **two approvals** from Revolut, one after the other:
 
 Revolut Pay needs the Merchant account. A Business account alone is not enough.
 
-> **You do not have to wait.** Send the application, then build and test in the sandbox while Revolut reviews it.
+> **You do not have to wait.** Send the application, then test in the sandbox while Revolut reviews it.
 
-### Step 1: Check that you can apply
+### Check that you can apply
 
 - Freelancer accounts are not supported in Revolut Business.
 - Revolut limits Merchant accounts by country and by industry. Read [who can apply for a Merchant account](https://help.revolut.com/business/help/merchant-accounts/setting-up-a-merchant-account/who-can-apply-for-a-merchant-account/) and the [list of prohibited and restricted industries](https://help.revolut.com/help/merchant-accounts/setting-up-a-merchant-account/prohibited-and-restricted-industries-business-models-for-a-merchant-account/business/). A restricted industry may need extra documents.
-- Check the cost on [Revolut's price page](https://www.revolut.com/en-PL/business/accept-payments-pricing/). The link opens the page for Poland, so choose your own country there. This guide gives no fees, because they change.
+- Check the cost. Open [Revolut's price page](https://www.revolut.com/en-PL/business/accept-payments-pricing/) and **choose your own country**, because the link opens the page for Poland. Then ask Revolut which fee applies to **Revolut Pay** payments in your shop. This guide gives no figures, because they change.
 
-### Step 2: Open the Business account
+### Open the Business account
 
 1. Open <https://business.revolut.com/signup>.
 2. Follow the form. Revolut asks about the company and the people behind it. Its page on [onboarding information](https://help.revolut.com/en-US/business/help/setting-up-an-account/onboarding/additional-information-needed-for-onboarding/) shows what it may ask for. The list differs by country.
@@ -122,9 +98,9 @@ Revolut Pay needs the Merchant account. A Business account alone is not enough.
 
 **It worked if** you can log in at <https://business.revolut.com> and Revolut no longer asks you to finish verification.
 
-### Step 3: Prepare your website
+### Prepare your website
 
-You give Revolut the address of your website when you apply. For an API integration like this one, expect Revolut to want a working site. Before you apply, check that it shows:
+You give Revolut the address of your website when you apply. Expect Revolut to want a working site. Before you apply, check that it shows:
 
 - products with descriptions and prices;
 - the company name, address and contact details;
@@ -132,7 +108,7 @@ You give Revolut the address of your website when you apply. For an API integrat
 
 This list is our advice. It is not an official Revolut checklist.
 
-### Step 4: Apply for the Merchant account
+### Apply for the Merchant account
 
 1. Log in and open <https://business.revolut.com/merchant>.
 2. Enter your website, the payment volume you expect and your business category.
@@ -141,21 +117,9 @@ This list is our advice. It is not an official Revolut checklist.
 
 **It worked if** Revolut tells you by email that the application is approved. You can then create real keys.
 
-## Create a sandbox account
-
-The sandbox is a copy of Revolut for testing. Its money is not real. You need only an email address and a phone number, not an approved business.
-
-1. Open the [API Console](https://developer.revolut.com/console) and create an account. Choose **Sandbox** when asked.
-2. In the **Resources** widget, click **Revolut Business sandbox**.
-3. Copy the email and password shown there. They are not the login of your real account.
-4. Click **Open sandbox** and log in.
-5. Copy the sandbox keys from the API Console.
-
-The full guide is in **[docs/SANDBOX.md](docs/SANDBOX.md)**. It also explains how to give a shop on your own computer a public address, and describes 11 tests.
-
 ## Get the keys
 
-The package needs three values. The sandbox and the real account each have their own set. **Never mix them.**
+The package needs **two keys and one webhook secret**. The sandbox and the real account each have their own set. **Never mix them.**
 
 | Value | Where it comes from | Name in `.env` | May it be public? |
 |---|---|---|---|
@@ -163,16 +127,9 @@ The package needs three values. The sandbox and the real account each have their
 | **Public key** (Revolut also calls it the SDK key) | [API Console](https://developer.revolut.com/console) | `REVOLUT_PUBLIC_KEY` | Yes. It is visible on the payment page |
 | **Webhook secret**, starts with `wsk_` | Printed by `php artisan revolut:webhook` | `REVOLUT_WEBHOOK_SECRET` | **No.** It proves that a message is from Revolut |
 
-A webhook is a message that Revolut sends to your shop when something happens, for example "this order is paid".
+Keep the secret key and the webhook secret in `.env` only. Never put them in an email, a chat, a screenshot or git.
 
-### Sandbox keys
-
-1. Open the [API Console](https://developer.revolut.com/console).
-2. Look at the account switcher in the top right corner. It must show the Sandbox account. A Sandbox banner is also visible.
-3. Copy the API key. It was created for you together with the account. This is the secret key.
-4. Copy the public key. Look for **Public key** or **SDK key** of the **Merchant** product.
-
-<!-- VERIFY: exact API Console label and location of the Merchant public key -->
+**Sandbox keys:** see [Part A of the sandbox guide](docs/SANDBOX.md#part-a-create-the-sandbox).
 
 ### Production keys
 
@@ -191,51 +148,75 @@ You need the approved Merchant account and the **Manage API** permission in Revo
 
    Refunds are part of Orders.
 6. Give the key a name, for example `Shop`.
-7. Decide about the two optional fields:
-   - **Expiry date:** from that day the shop cannot use the key. Leave it empty, or put a reminder in your calendar to replace the key earlier.
-   - **IP allowlist:** if you use it, enter the outgoing IP address of your shop's server.
+7. Decide about the two optional fields. If you are not sure, leave both empty.
+   - **Expiry date:** from that day the shop cannot use the key. If you set one, put a reminder in your calendar to replace the key earlier.
+   - **IP allowlist:** only requests from these addresses are accepted. Enter the **outgoing** IP address of your shop's server. Your hosting company can tell you. You can also run `curl -s https://checkip.amazonaws.com` on the server. If the address changes later, payments stop.
 8. Click **Create API key**. Revolut may ask you to confirm that it is you.
 9. **Copy the key now. It is shown only once.** If you lose it, create a new one.
 10. Copy the **Public key** (SDK key) of the Merchant product. It is created for you.
 
-> **Do not add a signing key.** If you select permissions of other products, the console may require one. Revolut then expects every request to be signed, and this package does not sign requests. Merchant permissions alone do not need a signing key.
+<!-- VERIFY: exact API Console label and location of the Merchant public key -->
 
-Keep secret keys in `.env` only. Never put them in an email, a chat, a screenshot or git.
+> **Do not add a signing key.** If you select permissions of other products, the console may require one. Revolut then expects every request to be signed, and this package does not sign requests. Merchant permissions alone do not need a signing key.
 
 ## Install
 
-Run all commands in the shop folder, where `composer.json` is.
+Run all commands in the folder of the shop you are installing on, where `composer.json` is. Replace `https://shop.example.com` with the address of **that** shop everywhere.
 
-### Install, step 1: Tell Composer where the packages are
+### Install, step 1: Back up the database
 
-```bash
-composer config repositories.coreshop-payments-core vcs https://github.com/core45/coreshop-payments-core
-composer config repositories.coreshop-revolut vcs https://github.com/core45/coreshop-revolut
-```
-
-These commands print nothing when they succeed. Both packages must be listed: Composer ignores repositories that are named inside another package. If `composer.json` already lists `coreshop-payments-core`, skip the first line.
-
-### Install, step 2: Install the package and update the database
+Use the backup function of your hosting panel, or ask your hosting company. If the shop uses MySQL and you have a terminal, run this with your own user and database name:
 
 ```bash
-composer require core45/coreshop-payments-core:^1.2 core45/coreshop-revolut:^1.0
+mysqldump -u DB_USER -p DB_NAME > ~/shop-backup.sql
 ```
 
-The output contains a line like this:
-
-```text
-  - Installing core45/coreshop-revolut (v1.0.0): Extracting archive
-```
-
-Make a backup of the database. Then create the package's table:
+It asks for the database password and prints nothing more. Check that the file exists and is not empty:
 
 ```bash
-php artisan migrate
+ls -lh ~/shop-backup.sql
 ```
 
-This only adds what is missing. On a live server Laravel asks you to confirm.
+The file contains customer data. Keep it outside the shop folder and delete it when you no longer need it.
 
-### Install, step 3: Check that ID 14 belongs to Revolut Pay
+### Install, step 2: Install the package
+
+1. Tell Composer where the packages are. These commands print nothing when they succeed:
+
+   ```bash
+   composer config repositories.coreshop-payments-core vcs https://github.com/core45/coreshop-payments-core
+   composer config repositories.coreshop-revolut vcs https://github.com/core45/coreshop-revolut
+   ```
+
+   If `composer.json` already lists `coreshop-payments-core`, skip the first line.
+
+2. Install:
+
+   ```bash
+   composer require core45/coreshop-payments-core:^1.2 core45/coreshop-revolut:^1.0
+   ```
+
+   The output contains a line like this:
+
+   ```text
+     - Installing core45/coreshop-revolut (v1.0.0): Extracting archive
+   ```
+
+3. Create the package's database table. On a live server Laravel asks you to confirm.
+
+   ```bash
+   php artisan migrate
+   ```
+
+### Install, step 3: Check the installation
+
+```bash
+php artisan route:list --path=payment/revolut
+```
+
+**It worked if** the last line says `Showing [5] routes`.
+
+Then check the payment method number:
 
 ```bash
 grep -n "= 14;" vendor/core45/coreshop-payments-core/src/Enums/PaymentMethodId.php
@@ -245,121 +226,53 @@ grep -n "= 14;" vendor/core45/coreshop-payments-core/src/Enums/PaymentMethodId.p
 38:    case Revolut = 14;
 ```
 
-The line number may differ. If nothing is printed, `coreshop-payments-core` is older than 1.2. Repeat step 2.
+The line number may differ. If nothing is printed, `coreshop-payments-core` is older than 1.2. Repeat step 2. If `config/payment-methods.php` in the shop already uses number 14 for another method, stop and ask your developer.
 
-Also open `config/payment-methods.php` in the shop. If it already uses number 14 for another method, stop and ask your developer. The number is stored in orders and must not change.
+### Install, step 4: Check the shop duties
 
-### Install, step 4: Check the routes
+The shop itself must provide a few things. The person who built it may have done them already.
 
-```bash
-php artisan route:list --path=payment/revolut
-```
+| # | What the shop needs | How to check | Who can fix it |
+|---|---|---|---|
+| 1 | **Page scripts.** Without them there is no payment button | `grep -n "@stack('scripts')" resources/views/layouts/front.blade.php` prints one line | Developer |
+| 2 | **Refund button** on the order pages | `grep -rn "RefundOrderAction::make" app/Filament/Resources/Orders/Pages` prints `EditOrder.php` and `ViewOrder.php` | Developer |
+| 3 | **Scheduler**, for the check of missed payments | See [Configure, step 4](#step-4-check-the-scheduler) | You or your hosting company |
+| 4 | **Search engines** stay away from payment pages | `curl -s https://shop.example.com/robots.txt \| grep "/payment/"` prints `Disallow: /payment/`. A line such as `/en/payment/` is not enough | You, if the file `public/robots.txt` exists: add the line. Otherwise the developer |
+| 5 | **Back button:** browsers must not keep old payment pages | `grep -n "revolut.pay" app/Http/Middleware/AllowBackForwardCache.php` prints one line, or says "No such file" | Developer |
+| 6 | **Security policy** allows Revolut, if the shop has one | `curl -sI https://shop.example.com \| grep -i "content-security-policy"` prints nothing | Developer, if a line is printed |
 
-You should see five routes:
+If a check for a developer fails, send this text:
 
 ```text
-  GET|HEAD   payment/revolut/failure revolut.return.failure › Core45\Revolut\...
-  GET|HEAD   payment/revolut/pay/{order} revolut.pay › Core45\Revolut\...
-  POST       payment/revolut/pay/{order}/attempt revolut.attempt › Core45\Revolut\...
-  GET|HEAD   payment/revolut/success revolut.return.success › Core45\Revolut\...
-  POST       payment/revolut/webhook revolut.webhook › Core45\Revolut\...
-
-                                                      Showing [5] routes
+We are adding Revolut Pay (core45/coreshop-revolut) to our Coreshop shop.
+Please check and fix the six "Shop duties":
+https://github.com/core45/coreshop-revolut/blob/main/docs/DEVELOPERS.md#shop-duties
+These checks failed: [write the numbers here]
+Please tell me when each one is done. Do not run "php artisan route:cache" on the shop.
 ```
-
-### Install, step 5: Do the shop duties
-
-The shop itself must provide these things. The person who built your shop may have done them already. Every shop needs items 1 to 4. Items 5 and 6 apply only to some shops.
-
-1. **Refund button.** The order pages must include the shared refund action. Check:
-
-   ```bash
-   grep -rn "RefundOrderAction::make" app/Filament/Resources/Orders/Pages
-   ```
-
-   You should see `EditOrder.php` and `ViewOrder.php`. If nothing is printed, add the action to `getHeaderActions()` in both files:
-
-   ```php
-   use Core45\Payments\Filament\Actions\RefundOrderAction;
-
-   protected function getHeaderActions(): array
-   {
-       return [
-           RefundOrderAction::make(),
-           // the actions that are already there
-       ];
-   }
-   ```
-
-2. **Search engines.** Payment pages must stay out of search results. Check on the live shop:
-
-   ```bash
-   curl -s https://shop.example.com/robots.txt | grep "/payment/"
-   ```
-
-   You should see `Disallow: /payment/`. A line with a language in front, such as `/en/payment/`, does not cover these pages. If the line is missing, add it to `public/robots.txt`. In a shop that builds the file in code, add `'/payment/'` to the list in `app/Services/RobotsTxtService.php`. Such a shop may show the old version for up to an hour.
-3. **Page scripts.** The shop layout must print the scripts that a page adds, or the button never appears. Check:
-
-   ```bash
-   grep -n "@stack('scripts')" resources/views/layouts/front.blade.php
-   ```
-
-   One line should be printed.
-4. **Scheduler.** The server must run the Laravel scheduler every minute. See [Configure, step 7](#step-7-check-the-scheduler).
-5. **Back button cache.** Some shops have a middleware that lets the browser keep a copy of each page. The payment page must not be kept. Check:
-
-   ```bash
-   grep -n "routeIs(" app/Http/Middleware/AllowBackForwardCache.php
-   ```
-
-   "No such file" means that your shop does not need this item. Otherwise the printed line must contain `'revolut.pay'`. If it does not, or if nothing is printed, ask your developer to exclude this page in `shouldRewriteHeaders()`:
-
-   ```php
-   if ($request->routeIs('revolut.pay')) {
-       return false;
-   }
-   ```
-
-6. **Content Security Policy.** This is a header that lists the addresses a page may load. Check the live shop:
-
-   ```bash
-   curl -sI https://shop.example.com | grep -i "content-security-policy"
-   ```
-
-   If nothing is printed, you are done. If a line is printed, the payment page needs at least:
-
-   - scripts from `https://merchant.revolut.com` (sandbox: `https://sandbox-merchant.revolut.com`);
-   - the script that is written into the payment page itself (an inline script).
-
-   We found no official list of the other addresses that the Revolut window uses. Ask your developer to switch the policy to report-only on the test shop, make a sandbox payment and allow the reported Revolut addresses.
-
-### Install, step 6: Copy the config file (optional)
-
-Do this only if you want to change a setting that has no `.env` name.
-
-```bash
-php artisan vendor:publish --tag=revolut-config
-```
-
-This creates `config/revolut.php`.
 
 ## Configure
 
-Replace `https://shop.example.com` with your own address everywhere.
-
 ### Step 1: Check the shop address
 
-`APP_URL` in `.env` must be the final `https` address of the shop, exactly as customers see it. If your shop opens at `https://www.example.com`, then `https://example.com` is wrong. Revolut sends its messages to an address made from `APP_URL`. A redirect on the way can lose them.
+`APP_URL` in `.env` must be the final `https` address of the shop, exactly as customers see it. If your shop opens at `https://www.example.com`, then `https://example.com` is wrong. Revolut sends its webhooks to an address made from `APP_URL`, and a redirect on the way can lose them.
+
+Send an empty test message to the shop. Run this from a computer outside the server's network:
 
 ```bash
-curl -sI https://shop.example.com/payment/revolut/webhook | head -n 1
+curl -s -o /dev/null -w "%{http_code}\n" -X POST https://shop.example.com/payment/revolut/webhook
 ```
 
-| First line of the answer | Meaning |
+| Answer | Meaning |
 |---|---|
-| Contains `404` or `405` | Good. There is no redirect. This address does not answer ordinary visits |
-| Contains `301`, `302`, `307` or `308` | Wrong. The address redirects. Put the final address in `APP_URL` |
-| No answer | The shop is not reachable from here |
+| `400` | **Good.** The message arrived. The shop refused it, because it was not from Revolut |
+| `301`, `302`, `307`, `308` | The address redirects. Put the final address in `APP_URL` |
+| `401`, `403` | A password, firewall or bot filter blocks the request. Allow `/payment/revolut/webhook` and [Revolut's IP addresses](#webhook-ip-addresses) |
+| `404`, `419` | The package is not installed on this server, or an old route cache is in use |
+| `503` | The shop is in maintenance mode. Run `php artisan up` |
+| `000` | The shop did not answer at all |
+
+Do not test this address in a browser. It accepts only messages, so a browser shows an error (`404` or `405`) even when everything is right.
 
 ### Step 2: Fill in the settings
 
@@ -381,36 +294,32 @@ REVOLUT_WEBHOOK_SECRET=
 
 | Name | Default | Meaning |
 |---|---|---|
-| `REVOLUT_ENABLED` | `false` | Shows Revolut Pay at checkout. It stays hidden until all three keys are set |
+| `REVOLUT_ENABLED` | `false` | Shows Revolut Pay at checkout. It stays hidden until the two keys and the webhook secret are set |
 | `REVOLUT_SANDBOX` | `true` | `true` uses the sandbox with pretend money. `false` uses real money |
 | `REVOLUT_SECRET_KEY` | empty | Secret key (API key) |
 | `REVOLUT_PUBLIC_KEY` | empty | Public key (SDK key) |
-| `REVOLUT_WEBHOOK_SECRET` | empty | Webhook secret. You get it in step 4 |
+| `REVOLUT_WEBHOOK_SECRET` | empty | Webhook secret. You get it in step 3 |
 | `REVOLUT_WEBHOOK_URL` | made from `APP_URL` | Full webhook address. Set it only if Revolut must use another address |
 | `REVOLUT_API_VERSION` | `2026-10-06` | Version of the Revolut Merchant API. Do not change it without a developer |
 | `REVOLUT_TIMEOUT` | `10` | How many seconds the shop waits for an answer from Revolut |
 
-In `config/revolut.php` the same settings are called `active` and `show_on_frontend` (both from `REVOLUT_ENABLED`), `sandbox`, `secret_key`, `public_key`, `webhook_secret`, `webhook_url`, `api_version` and `timeout`. Change them in `.env`, not in that file.
-
-### Step 3: Load the settings
+Then load the settings. **Do this after every change in `.env`**, or the shop may keep using the old values:
 
 ```bash
 php artisan config:clear
 ```
 
-```text
-   INFO  Configuration cache cleared successfully.
-```
+On a server that uses the config cache, also run `php artisan config:cache`. If you do not know, ask your developer. In this guide, "load the settings" always means this.
 
-Do this after **every** change in `.env`. Otherwise the shop may keep using the old values.
+> **Never run `php artisan route:cache`** in a shop with translated addresses such as `/en/...`. It can make those pages return "not found". If it was run, `php artisan route:clear` repairs it.
 
-### Step 4: Register the webhook
+### Step 3: Register the webhook
 
 ```bash
 php artisan revolut:webhook
 ```
 
-The command asks Revolut to send a message to `https://shop.example.com/payment/revolut/webhook` when an order is paid. Then it prints the line for your `.env`:
+The command asks Revolut to send a webhook when an order is paid. Then it prints the line for your `.env`:
 
 ```text
 Webhook registered for https://shop.example.com/payment/revolut/webhook
@@ -418,34 +327,43 @@ Add this line to your .env file:
 REVOLUT_WEBHOOK_SECRET=wsk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
-Copy the whole last line over the empty one in `.env`. The command never changes `.env` itself.
+1. Replace the whole `REVOLUT_WEBHOOK_SECRET=` line in `.env` with the printed one. The command never changes `.env` itself.
+2. Load the settings.
 
-You can run it again at any time. If the address is already registered, it says `A webhook is already registered for ...`, creates no second one and prints the same secret again. This is how you recover a lost secret.
+You can run the command again at any time. If the address is already registered, it creates no second webhook and prints the same secret again. This is how you recover a lost secret.
 
-The command refuses an address that Revolut cannot use: one without `https`, `localhost`, an IP address, a name that ends in `.test` or `.local`, or a name with an underscore. In that case correct `APP_URL` or set `REVOLUT_WEBHOOK_URL`.
+### Step 4: Check the scheduler
 
-### Step 5: Switch it on
+If a webhook cannot be delivered, Revolut tries only 3 more times, 10 minutes apart. The shop therefore also asks Revolut about open payments itself, every 15 minutes. This needs one cron line on the server. On your own computer you can skip this step.
 
-1. Set `REVOLUT_ENABLED=true` in `.env`.
-2. Load the settings. On your own computer:
+```cron
+* * * * * cd /path/to/shop && php artisan schedule:run >> /dev/null 2>&1
+```
 
-   ```bash
-   php artisan config:clear
-   ```
-
-   On a server that uses the config cache:
+1. Check that the task is planned:
 
    ```bash
-   php artisan config:clear
-   php artisan config:cache
+   php artisan schedule:list | grep revolut
    ```
 
    ```text
-      INFO  Configuration cache cleared successfully.
-      INFO  Configuration cached successfully.
+     */15 *   * * *  php artisan revolut:reconcile ........ Next Due: 7 minutes from now
    ```
 
-3. Check that all three keys are loaded:
+2. That line proves only that the task is planned. **Prove that cron really runs:** in the cron line, replace `/dev/null` with a file, for example `/path/to/shop/storage/logs/cron-check.log`. Edit it with `crontab -e` or in your hosting panel. Wait 2 minutes, then run:
+
+   ```bash
+   tail -n 5 storage/logs/cron-check.log
+   ```
+
+   **It worked if** the file exists and has text in it, for example `No scheduled commands are ready to run.` or a list of tasks. If there is no file, cron does not run. Ask your hosting company.
+
+3. Put `/dev/null` back and delete `storage/logs/cron-check.log`.
+
+### Step 5: Switch it on
+
+1. Set `REVOLUT_ENABLED=true` in `.env` and load the settings.
+2. Check that the two keys and the webhook secret are loaded:
 
    ```bash
    php artisan tinker --execute 'var_dump(Core45\Revolut\RevolutServiceProvider::isConfigured());'
@@ -455,106 +373,49 @@ The command refuses an address that Revolut cannot use: one without `https`, `lo
    bool(true)
    ```
 
-   `bool(false)` means that at least one of the three keys is empty.
-
-> **Do not run `php artisan route:cache`** in a shop with translated addresses such as `/en/...`. It can make those pages return "not found". If it was run, `php artisan route:clear` repairs it.
+   `bool(false)` means that at least one of the three is empty.
 
 **It worked if** Revolut Pay is in the list of payment methods at checkout.
 
-### Step 6: Check that Revolut can reach the shop
+### Optional: Shorten the time to pay
 
-This sends an empty test message without a valid signature:
+By default a customer has **30 minutes** to finish a payment, but a Coreshop shop holds the stock for only **15 minutes**. A slow customer can therefore pay for a product that someone else has bought in the meantime. If you sell goods with little stock, set 15 minutes here too:
 
-```bash
-curl -s -o /dev/null -w "%{http_code}\n" -X POST https://shop.example.com/payment/revolut/webhook
-```
+1. Copy the config file into the shop:
 
-```text
-400
-```
+   ```bash
+   php artisan vendor:publish --tag=revolut-config
+   ```
 
-**`400` is the right answer here.** It means that the message arrived and that the shop refused it, because it was not from Revolut.
+2. In `config/revolut.php`, change `'pending_expiry' => 'PT30M'` to `'pending_expiry' => 'PT15M'`.
+3. Load the settings.
 
-| Answer | Meaning |
-|---|---|
-| `301`, `302`, `307`, `308` | The address redirects. See step 1 |
-| `403` | A firewall or bot filter blocks the request |
-| `404` | The package is not installed on this server, or an old route cache is in use |
-| `000` | The shop did not answer at all |
+This makes late payments less likely, but not impossible: the 15 minutes start when the customer clicks the button. If your shop holds stock for another time, use that time. The other settings in this file are described in [docs/DEVELOPERS.md](docs/DEVELOPERS.md#all-settings).
 
-Run the command from a computer outside the server's network. If your server has a firewall, also allow [Revolut's IP addresses](#webhook-ip-addresses).
+## Test in the sandbox
 
-### Step 7: Check the scheduler
+Do the tests in **[docs/SANDBOX.md](docs/SANDBOX.md)** before you take real money. They cover a good payment, declined cards, cancelled payments, missed webhooks and refunds. One good payment is not enough.
 
-If a message cannot be delivered, Revolut tries only 3 more times, 10 minutes apart. The shop therefore also asks Revolut about open payments itself, every 15 minutes. This needs one cron line on the server:
-
-```cron
-* * * * * cd /path/to/shop && php artisan schedule:run >> /dev/null 2>&1
-```
-
-Most shops already have it. `crontab -l` shows the lines of the current user. Then check that the task is planned:
-
-```bash
-php artisan schedule:list | grep revolut
-```
-
-```text
-  */15 *   * * *  php artisan revolut:reconcile ........ Next Due: 7 minutes from now
-```
-
-The time at the end differs. The line appears once `REVOLUT_SECRET_KEY` is set, also while Revolut Pay is switched off.
-
-### Settings without an `.env` name
-
-To change these, first [copy the config file](#install-step-6-copy-the-config-file-optional), then edit `config/revolut.php`.
-
-| Key | Default | Meaning |
-|---|---|---|
-| `supported_currencies` | the [11 currencies](#what-you-get) | Orders in other currencies cannot use Revolut Pay |
-| `pending_expiry` | `PT30M` | An unfinished payment expires at Revolut after 30 minutes. The next click starts a new one. Allowed: `PT1M` (1 minute) to `PT720H` (30 days) |
-| `reconcile_hours` | `336` | How far back the shop looks for missed payments: 14 days |
-| `webhook_tolerance` | `300` | Largest accepted difference between the time of a message and the server clock, in seconds |
-| `production_url`, `sandbox_url` | Revolut's addresses | Do not change |
-
-Keep `pending_expiry` short. By default a Coreshop shop holds stock for an unpaid order for only 15 minutes.
-
-## Test a payment in the sandbox
-
-Check first that `REVOLUT_SANDBOX=true`.
-
-> **Real cards do not work in the sandbox, and test cards work only there.** Never leave a public shop in sandbox mode: anyone could get goods with a test card.
-
-1. Put a product in the cart and go to checkout.
-2. Choose **Revolut Pay** and place the order. You see a payment page with the amount and the button.
-3. Click the button. Revolut opens.
-4. Choose **Checkout as a guest**.
-5. Enter card `4929420573595709`, any three-digit CVV and any future date. Use an invented name.
-6. Confirm the payment.
-
-**It worked if** all three are true:
-
-- the shop shows its order confirmation page;
-- in the admin panel, the order has a green tick at **Paid**, and its status is **Processing** (goods to ship) or **Completed** (digital goods only);
-- the payment is in the [sandbox Merchant dashboard](https://sandbox-business.revolut.com/merchant) with the same amount.
-
-One good payment is not enough to go live. Do the other tests in **[docs/SANDBOX.md](docs/SANDBOX.md#part-c-run-the-tests)**: declined cards, cancelled payments, missed messages and refunds.
+> **Real cards do not work in the sandbox, and test cards work only there.** Never leave a shop that is open to customers in sandbox mode: anyone could get goods with a public test card.
 
 ## Go live
 
 Before you start:
 
 - [ ] Revolut has approved the **Merchant** account.
-- [ ] The sandbox tests have passed.
-- [ ] The [shop duties](#install-step-5-do-the-shop-duties) are done on the live server.
+- [ ] The [sandbox tests](docs/SANDBOX.md#part-c-run-the-tests) have passed.
 - [ ] The privacy policy names Revolut. See [Customer data](#customer-data-sent-to-revolut).
 
-If you used this same shop for sandbox tests, do [Part E of the sandbox guide](docs/SANDBOX.md#part-e-finish) first. Production keys cannot refund or check sandbox payments. After the change, do not switch this shop back to the sandbox: open payments of real customers could be missed.
+**Is this a new shop that you tested in the sandbox before opening it?** Do [Part D of the sandbox guide](docs/SANDBOX.md#part-d-finish) first. Production keys cannot refund or check sandbox payments. After the change, do not switch this shop back to the sandbox: open payments of real customers could be missed.
 
-Then, on the live server:
+### Prepare the live shop
 
-1. [Install the package](#install), including the database step, with `REVOLUT_ENABLED=false`. Check that checkout still works as before.
-2. Create the [production keys](#production-keys).
-3. Put them in `.env`, and leave the webhook secret empty. The sandbox secret does not work in production.
+Customers do not see Revolut Pay during these steps.
+
+1. [Back up the database and install the package](#install). Check that checkout still works as before.
+2. [Check the shop duties](#install-step-4-check-the-shop-duties) on the live shop.
+3. [Check the shop address](#step-1-check-the-shop-address). The answer must be `400`.
+4. Create the [production keys](#production-keys) and put them in `.env`. Leave the webhook secret empty: the sandbox secret does not work in production.
 
    ```dotenv
    REVOLUT_ENABLED=false
@@ -564,16 +425,27 @@ Then, on the live server:
    REVOLUT_WEBHOOK_SECRET=
    ```
 
-4. Run `php artisan config:clear`.
-5. Run `php artisan revolut:webhook`. This registers the **production** webhook. Copy the printed line into `.env`.
-6. Do the [reachability check](#step-6-check-that-revolut-can-reach-the-shop). It must print `400`.
-7. Set `REVOLUT_ENABLED=true`, then run `php artisan config:clear` and `php artisan config:cache`.
-8. Do the [scheduler check](#step-7-check-the-scheduler).
-9. Make **one small real payment** with your own card or Revolut account. This is real money. Check the order in the admin panel and the payment in the [Merchant dashboard](https://business.revolut.com/merchant).
-10. [Refund](#refund-a-payment) that payment in full. Wait until the refund is finished.
-11. In the first week, look for problems every day. See [Find problems](#find-problems).
+5. Load the settings, then [register the production webhook](#step-3-register-the-webhook) and copy its secret into `.env`.
+6. [Check the scheduler](#step-4-check-the-scheduler), and prove that cron runs.
 
-**If something goes wrong,** set `REVOLUT_ENABLED=false` and repeat the commands of step 7. New customers no longer see the method. Payments that are already made are still recorded.
+### Switch on and test with real money
+
+> From step 1 on, **all customers can see and use Revolut Pay**. Choose a quiet hour, and do all steps in one go.
+
+1. [Switch it on](#step-5-switch-it-on).
+2. Place one small order and choose Revolut Pay. **Wait until just after a quarter hour**, for example 12:01, 12:16 or 12:31.
+3. Pay with your own card or Revolut account. **Close the browser tab as soon as you confirm the payment**, before the shop appears again.
+4. Open the order in the admin panel. **Within a minute it must be Paid.**
+
+   This proves that the webhook works. The page after the payment and the check every 15 minutes can also mark an order as paid. That is why you close the tab, and why you start just after a quarter hour. If the shop appeared before you closed the tab, repeat the test.
+
+   If the order stays unpaid, go to [Confirmation of payments](#confirmation-of-payments).
+5. Check that the payment is in the [Merchant dashboard](https://business.revolut.com/merchant) with the same amount.
+6. [Refund](#refund-a-payment) the payment in full. Wait until the refund is finished.
+7. [Change the status](#change-the-order-status) of the test order to **Refunded**.
+8. In the first week, [look for problems](#find-problems) every day.
+
+**If something goes wrong,** set `REVOLUT_ENABLED=false` and load the settings. New customers no longer see the method. Payments that are already made are still recorded.
 
 ## Daily use
 
@@ -613,7 +485,7 @@ Open an order with **View**, then the **Payment** tab:
 |---|---|
 | **Gateway Name** | `revolut` |
 | **Gateway Order ID** | The Revolut order ID. Use it to find the payment at Revolut |
-| **Additional Data** | Payment attempts and the confirmed payment. See [Data stored on the order](#data-stored-on-the-order) |
+| **Additional Data** | Payment attempts and the confirmed payment. See [Data stored on the order](docs/DEVELOPERS.md#data-stored-on-the-order) |
 
 ### Refund a payment
 
@@ -679,7 +551,7 @@ Your Merchant dashboard is at <https://business.revolut.com/merchant>. The log i
 | **Late payment**: paid after the order was cancelled or refunded, or its stock was released | Log: `late payment recorded as paid, check the order and its stock`. The order is now paid | Is the product still in stock? Did you already tell the customer that the order was cancelled? | Ship it, or refund it in full |
 | **Payment for a deleted order** | Log: `payment completed for a deleted order` | The order. The order list has a filter for deleted records | Restore the order and run `php artisan revolut:reconcile ORDER-UUID`. Or refund in the Revolut dashboard |
 | **Payment does not match the order** | Log: `completed payment does not match the order, not marked paid`. The order stays unpaid | The amounts and `failed_check` in the log entry. Was the order changed after the customer started to pay? | Do not mark the order as paid. Refund in the Revolut dashboard and ask the customer to order again |
-| **Payment attempt is missing on the order** | Log: `payment completed for an attempt that is no longer recorded` | The payment in the Merchant dashboard. Someone probably saved an old copy of the order | Refund in the Revolut dashboard, or ask your developer to repair the order |
+| **Payment attempt is missing on the order** | Log: `payment completed for an attempt that is no longer recorded` | The payment in the Merchant dashboard | Refund in the Revolut dashboard, or ask your developer to repair the order |
 | **Paid order set back to unpaid by hand** | The customer sees "We already have a payment for this order" | `revolut_payment` in **Additional Data** | Set the order back to paid. To return the money, refund it after that |
 
 ### Find problems
@@ -687,59 +559,18 @@ Your Merchant dashboard is at <https://business.revolut.com/merchant>. The log i
 The shop writes problems to its log. It does not send an email about them. This command shows the latest ones:
 
 ```bash
-grep -hE "\.(CRITICAL|ERROR): .*Revolut" storage/logs/laravel*.log | tail -n 20
+grep -hE "\.(CRITICAL|ERROR|WARNING): .*Revolut" storage/logs/laravel*.log | tail -n 20
 ```
 
-No output means that nothing was found. A `CRITICAL` line always concerns money and needs a person. An `ERROR` line can be a short connection problem that the next check repairs. Lines about a refund or a late payment always need a person. Ask your developer to send critical log entries to your email or chat.
-
-To check one order now, run `php artisan revolut:reconcile ORDER-UUID`. See [Commands](#commands).
-
-## How it works
-
-```mermaid
-sequenceDiagram
-    participant C as Customer
-    participant S as Shop
-    participant R as Revolut
-    C->>S: Places the order, chooses Revolut Pay
-    S-->>C: Payment page with the button
-    C->>S: Clicks the button
-    S->>R: Creates a Revolut order with the exact amount
-    R-->>S: Order ID and token
-    C->>R: Pays by account or card
-    par Message from Revolut
-        R->>S: Signed webhook, order completed
-    and Return of the customer
-        C->>S: Comes back to the shop
-    end
-    S->>R: Is this order really paid?
-    R-->>S: State, amount, currency, reference
-    S->>S: Checks everything, marks the order paid
-    S-->>C: Order confirmation page
-```
-
-The shop never trusts the message or the browser alone. Both only make it ask Revolut. If both are missed, the check every 15 minutes asks the same question.
-
-**An order becomes paid only when all of this is true:**
-
-1. The Revolut order was created by this shop for this order.
-2. Revolut reports it as a payment in the state `completed`.
-3. The reference at Revolut is the UUID of this order.
-4. The currency is the same.
-5. The amount is the same, to the last cent.
-
-**Protection against paying twice:** two browser tabs share one Revolut order, so only one payment is possible. If the order amount has changed, the old Revolut order is cancelled before a new one is created. While the shop holds a payment for an order, it never starts another one, even if the order is set back to unpaid. After a full refund the order can be paid again.
-
-### Data stored on the order
-
-Payments are in the existing `data` column of the `orders` table. Amounts are in the smallest currency unit.
-
-| Key | Content |
+| Level | Meaning |
 |---|---|
-| `revolut_attempts` | Each started payment, by Revolut order ID: `token`, `amount`, `currency`, `created_at` and `closed`. `closed` is `true` when the attempt can no longer pay the order, for example because it was cancelled, failed or fully refunded at Revolut |
-| `revolut_payment` | The confirmed payment: `order_id`, `amount`, `currency` and `sandbox` (`true` for pretend money) |
+| `CRITICAL` | Concerns money and needs a person. See [Exceptions](#exceptions-and-what-to-do) |
+| `ERROR` | Often a short connection problem that the next check repairs. Lines about a refund or a late payment always need a person |
+| `WARNING` | `signature verification failed` once is harmless: your own test in [Configure, step 1](#step-1-check-the-shop-address) causes it. If it appears after real payments, the [webhook secret is wrong](#confirmation-of-payments) |
 
-Card numbers never reach your shop. The customer enters them at Revolut.
+**No output does not prove that all is well.** The shop may write its log somewhere else, or leave out warnings. To find out, do the test in [Configure, step 1](#step-1-check-the-shop-address) and run the command again. If there is no new line with `signature verification failed`, ask your developer where the log is.
+
+Ask your developer to send critical log entries to your email or chat.
 
 ## Troubleshooting
 
@@ -749,15 +580,15 @@ Start with [Find problems](#find-problems). The log often names the cause.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| **Revolut Pay is missing at checkout** | One of the three keys is empty | Run the check in [Configure, step 5](#step-5-switch-it-on). It must print `bool(true)` |
-| | `REVOLUT_ENABLED` is `false`, or old settings are cached | Set it to `true`. Run `php artisan config:clear` |
+| **Revolut Pay is missing at checkout** | One of the two keys or the webhook secret is empty | Run the check in [Configure, step 5](#step-5-switch-it-on). It must print `bool(true)` |
+| | `REVOLUT_ENABLED` is `false`, or old settings are cached | Set it to `true` and load the settings |
 | | The shop's `config/payment-methods.php` switches method 14 off | Remove the `active` and `show_on_frontend` lines of method 14 there |
 | | The order currency is not supported | See the [currency list](#what-you-get) |
 | **No button, and the text "Revolut Pay is not available right now"** | An ad blocker or privacy extension blocks the Revolut script | Try a private window without extensions |
 | | The public key is wrong or from the other environment | Copy it again. Both keys must come from the same environment |
-| | The shop sends a Content Security Policy that blocks Revolut | Open the browser console (F12). It names each blocked address. See [shop duties](#install-step-5-do-the-shop-duties), item 6 |
-| **No button and no text about it** | The shop layout does not print page scripts | See [shop duties](#install-step-5-do-the-shop-duties), item 3 |
-| **A click on the button shows "Revolut Pay is not available right now"** | Wrong environment: the secret key does not match `REVOLUT_SANDBOX`. The log shows status 401 | Use both sandbox keys with `true`, or both production keys with `false`. Then run `php artisan config:clear` |
+| | The shop sends a Content Security Policy that blocks Revolut | Open the browser console (F12). It names each blocked address. See [shop duties](#install-step-4-check-the-shop-duties), number 6 |
+| **No button and no text about it** | The shop layout does not print page scripts | See [shop duties](#install-step-4-check-the-shop-duties), number 1 |
+| **A click on the button shows "Revolut Pay is not available right now"** | Wrong environment: the secret key does not match `REVOLUT_SANDBOX`. The log shows status 401 | Use both sandbox keys with `true`, or both production keys with `false`. Then load the settings |
 | | The key lacks a permission. The log shows status 403 | Create a key with the [right permissions](#production-keys) |
 | | The shop cannot reach Revolut. The log shows a connection error | Ask your hosting company to allow outgoing `https` to `merchant.revolut.com` (sandbox: `sandbox-merchant.revolut.com`) |
 | | More than 20 clicks in one minute | Wait a minute |
@@ -767,13 +598,33 @@ Start with [Find problems](#find-problems). The log often names the cause.
 
 ### Confirmation of payments
 
+**A customer says they have paid, but the order is unpaid.** Do this:
+
+1. Open the [Merchant dashboard](https://business.revolut.com/merchant) and look for the payment, by time and amount. The **Gateway Order ID** in the **Payment** tab of the order helps.
+2. **Is it missing, or not completed?** Then the order is not paid. Ask the customer to pay again with the [payment link](#what-the-customer-sees).
+3. **Is it completed?** Ask Revolut again from the shop:
+
+   ```bash
+   php artisan revolut:reconcile ORDER-UUID
+   ```
+
+4. Read the result:
+
+   | Output | Meaning |
+   |---|---|
+   | `confirmed 1` | The order is now paid. The webhook was missed. Use the table below to find out why |
+   | `needs a person, see the log` | The payment does not match the order. See [Exceptions](#exceptions-and-what-to-do) |
+   | `payment check failed` | The shop could not ask Revolut. The reason is in the same line |
+   | `Checked 0` | The shop found no open payment to ask about. Reload the order: it may be paid already. If it is still unpaid and the dashboard shows a completed payment, send the order UUID and the Revolut order ID to your developer |
+
+   A line about a refund is not about this payment.
+
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| **The webhook answers 400 to Revolut** | `REVOLUT_WEBHOOK_SECRET` does not belong to this webhook, for example after a change from sandbox to production | The log shows `Revolut webhook: signature verification failed`. Run `php artisan revolut:webhook` again, copy the printed line, then run `php artisan config:clear` |
+| **The log shows `signature verification failed` after a payment**, or Revolut reports answer 400 | `REVOLUT_WEBHOOK_SECRET` does not belong to this webhook, for example after a change from sandbox to production | Run `php artisan revolut:webhook` again, replace the line in `.env`, then load the settings |
 | | The server clock is wrong by more than 5 minutes | Run `date -u` and compare it with the real UTC time. Switch on time synchronisation |
-| **Paid at Revolut, but unpaid in the shop** | The message did not arrive | Run `php artisan revolut:reconcile ORDER-UUID`. It should end with `confirmed 1, failed 0.` Then do the [reachability check](#step-6-check-that-revolut-can-reach-the-shop) to find out why |
-| | The amount, currency or reference is different. The command prints `needs a person, see the log` | See **Payment does not match the order** in [Exceptions](#exceptions-and-what-to-do) |
-| **Missed payments are not found by themselves** | The scheduler does not run | See [Configure, step 7](#step-7-check-the-scheduler) |
+| **Webhooks do not arrive** | The address redirects or is blocked | [Check the shop address](#step-1-check-the-shop-address) |
+| **Missed payments are not found by themselves** | The scheduler does not run | [Check the scheduler](#step-4-check-the-scheduler) |
 
 ### Refund button
 
@@ -783,35 +634,35 @@ Start with [Find problems](#find-problems). The log often names the cause.
 | | It was paid in the sandbox and the shop now uses production, or the other way round | Refund it in the dashboard of the environment where it was paid |
 | | The order was marked paid by hand | The shop knows no Revolut payment for it. Refund it in the Revolut dashboard |
 | | You may not edit orders | Ask an administrator for the permission |
-| | The shop does not include the refund action | See [shop duties](#install-step-5-do-the-shop-duties), item 1 |
+| | The shop does not include the refund action | See [shop duties](#install-step-4-check-the-shop-duties), number 2 |
 
 ### Commands that fail
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | **`revolut:webhook` prints `Revolut cannot call ...`** | `APP_URL` is `http`, `localhost`, an IP address, a `.test` or `.local` name, or has an underscore | Set the public `https` address. For a shop on your computer, use a [tunnel](docs/SANDBOX.md#step-6-give-the-shop-a-public-address) |
-| **`revolut:webhook` prints `Revolut secret key is not configured`** | The key is empty, or old settings are cached | Fill in `REVOLUT_SECRET_KEY` and run `php artisan config:clear` |
-| **`revolut:webhook` prints `Revolut listWebhooks failed: ...`** | The key is wrong or from the other environment, or the shop cannot reach Revolut | Read the text after the colon. Use the key that matches `REVOLUT_SANDBOX`, then run `php artisan config:clear` |
-| **`revolut:webhook` warns that more than one webhook is registered** | The same address was registered twice at Revolut | [Delete the extra one](docs/SANDBOX.md#delete-old-webhooks), then run the command again and copy the printed line |
+| **`revolut:webhook` prints `Revolut secret key is not configured`** | The key is empty, or old settings are cached | Fill in `REVOLUT_SECRET_KEY` and load the settings |
+| **`revolut:webhook` prints `Revolut listWebhooks failed: ...`** | The key is wrong or from the other environment, or the shop cannot reach Revolut | Read the text after the colon. Use the key that matches `REVOLUT_SANDBOX`, then load the settings |
+| **`revolut:webhook` warns that more than one webhook is registered** | The same address was registered twice at Revolut | [Delete the extra one](docs/SANDBOX.md#delete-old-webhooks), then run the command again and replace the line in `.env` |
 | **`revolut:webhook` warns that the webhook does not send `ORDER_COMPLETED`** | The address was registered at Revolut by hand, for other events | [Delete that webhook](docs/SANDBOX.md#delete-old-webhooks) and run the command again |
 | **`revolut:webhook` fails and the log shows status 422** | The account may already have 10 webhooks, the maximum | List them with `php artisan revolut:webhook --list`, then [delete old ones](docs/SANDBOX.md#delete-old-webhooks) |
-| **Composer cannot find the package** | One of the two repositories is missing | Repeat [Install, step 1](#install-step-1-tell-composer-where-the-packages-are) |
+| **Composer cannot find the package** | One of the two repositories is missing | Repeat [Install, step 2](#install-step-2-install-the-package) |
 
 ## Reference
 
 ### Switch Revolut Pay off
 
-Set `REVOLUT_ENABLED=false`, then run `php artisan config:clear`. On a server that uses the config cache, also run `php artisan config:cache`.
+Set `REVOLUT_ENABLED=false` and load the settings.
 
-The method disappears from checkout and nobody can start a new payment. **Keep the three keys in `.env`.** With them, the shop still records payments that customers have already started, follows open refunds and lets you make new refunds.
+The method disappears from checkout and nobody can start a new payment. **Keep the two keys and the webhook secret in `.env`.** With them, the shop still records payments that customers have already started, follows open refunds and lets you make new refunds.
 
 ### Replace a key
 
 If a secret key may have leaked, act at once:
 
 1. Create a new key with the [same permissions](#production-keys).
-2. Put it in `.env` and reload the settings.
-3. Run `php artisan revolut:webhook`. It proves that the new key works and prints the current webhook secret. If the secret differs from the one in `.env`, copy the line.
+2. Put it in `.env` and load the settings.
+3. Run `php artisan revolut:webhook`. It proves that the new key works and prints the current webhook secret. If the secret differs from the one in `.env`, replace the line and load the settings again.
 4. Remove the old key in the API Console.
 
 ### Customer data sent to Revolut
@@ -836,7 +687,7 @@ Revolut asks shops that sell physical goods to send delivery details. Its docume
 | `php artisan revolut:webhook` | Registers the webhook and prints its secret. Safe to repeat |
 | `php artisan revolut:webhook --list` | Lists the registered webhooks: ID, address and events. It shows no secrets |
 | `php artisan revolut:reconcile` | Checks unpaid orders of the last 14 days, and refunds that are not finished. The scheduler runs it every 15 minutes |
-| `php artisan revolut:reconcile --hours=24` | The same for the last 24 hours |
+| `php artisan revolut:reconcile --hours=24` | The same, but only for orders of the last 24 hours. Unfinished refunds are always checked |
 | `php artisan revolut:reconcile ORDER-UUID` | Checks one order, however old it is |
 
 `revolut:reconcile` prints a line for each payment it confirms, and ends with a summary of the payments:
@@ -846,31 +697,11 @@ Order ORDER-UUID confirmed (REVOLUT-ORDER-ID).
 Checked 2, confirmed 1, failed 1.
 ```
 
-- **Checked:** unpaid orders with an open payment.
+- **Checked:** unpaid orders with an open payment. `0` is normal when nobody is paying.
 - **Confirmed:** payments that were now recorded.
 - **Failed:** orders that could not be checked, or that need a person. Look in the [log](#find-problems). The next run tries again.
 
-If there was an unfinished refund, lines about refunds come before the last line. `--hours` limits only the payment check, not the refund check.
-
-The command never charges a customer and never sends a refund.
-
-### Routes
-
-| Method and path | Name | Purpose |
-|---|---|---|
-| `GET payment/revolut/pay/{order}` | `revolut.pay` | Payment page. `{order}` is the order UUID |
-| `POST payment/revolut/pay/{order}/attempt` | `revolut.attempt` | Starts a payment when the button is clicked. At most 20 requests a minute from one visitor |
-| `GET payment/revolut/success` | `revolut.return.success` | Return after a payment. Both return pages together: at most 30 requests a minute from one visitor |
-| `GET payment/revolut/failure` | `revolut.return.failure` | Return after a failed or cancelled payment |
-| `POST payment/revolut/webhook` | `revolut.webhook` | Receives the messages from Revolut |
-
-Answers of the webhook:
-
-| Answer | Meaning |
-|---|---|
-| `204` | Received. Nothing more to send |
-| `400` | Wrong signature, or the message is too old |
-| `503` | The shop could not reach Revolut to check the order. Revolut should send the message again |
+If there was an unfinished refund, lines about refunds come before the last line. The command never charges a customer and never sends a refund.
 
 ### Webhook IP addresses
 
@@ -883,32 +714,23 @@ Allow these in your firewall if it filters visitors:
 
 Checked on 2026-12-22. The [Merchant API documentation](https://developer.revolut.com/docs/api/merchant) has the current list. The shop always checks the signature, with or without a firewall rule.
 
-### Add a language
-
-The package has English and Polish texts. For another language, for example German (`de`), run in the shop folder:
-
-```bash
-mkdir -p lang/vendor/revolut/de
-cp vendor/core45/coreshop-revolut/resources/lang/en/*.php lang/vendor/revolut/de/
-```
-
-Then translate the values in the new files. `messages.php` is for customers, `refunds.php` is for staff. Do not change the keys on the left or words that start with a colon, such as `:amount`. Do not edit files in `vendor/`. The text on the button comes from Revolut. See its [list of languages](https://developer.revolut.com/docs/sdks/merchant-web-sdk/types/locale).
-
 ### Update
 
-```bash
-composer update core45/coreshop-payments-core core45/coreshop-revolut
-php artisan migrate
-php artisan config:clear
-```
+1. [Back up the database](#install-step-1-back-up-the-database).
+2. Run:
 
-On a server that uses the config cache, also run `php artisan config:cache`.
+   ```bash
+   composer update core45/coreshop-payments-core core45/coreshop-revolut
+   php artisan migrate
+   ```
+
+3. Load the settings.
 
 ### Uninstall
 
 If you only want to stop taking payments, [switch it off](#switch-revolut-pay-off) instead. After an uninstall, the refund button is gone for old Revolut Pay orders.
 
-1. Set `REVOLUT_ENABLED=false`, reload the settings and wait until no payment or refund is open.
+1. Set `REVOLUT_ENABLED=false`, load the settings and wait until no payment or refund is open.
 2. [Delete the webhook](docs/SANDBOX.md#delete-old-webhooks) while you still have the key.
 3. Remove the package:
 
@@ -917,7 +739,7 @@ If you only want to stop taking payments, [switch it off](#switch-revolut-pay-of
    composer config --unset repositories.coreshop-revolut
    ```
 
-4. Delete the `REVOLUT_` lines from `.env`, and `config/revolut.php` if you copied it. Run `php artisan config:clear`.
+4. Delete the `REVOLUT_` lines from `.env`, and `config/revolut.php` if you copied it. Load the settings.
 5. Remove the key in the API Console.
 
 Keep `core45/coreshop-payments-core`: other payment methods need it. Old orders keep their data.
