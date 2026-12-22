@@ -22,6 +22,8 @@ final readonly class RevolutOrder
         public int $refundedAmount = 0,
         public ?string $declineReason = null,
         private ?string $lastPaymentState = null,
+        /** The refunded order; only a refund has one. */
+        public ?string $relatedOrderId = null,
     ) {}
 
     /**
@@ -48,6 +50,7 @@ final readonly class RevolutOrder
             refundedAmount: is_int($payload['refunded_amount'] ?? null) ? $payload['refunded_amount'] : 0,
             declineReason: self::stringOrNull($lastPayment['decline_reason'] ?? null),
             lastPaymentState: self::stringOrNull($lastPayment['state'] ?? null),
+            relatedOrderId: self::stringOrNull($payload['related_order_id'] ?? null),
         );
     }
 

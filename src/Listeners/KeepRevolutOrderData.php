@@ -14,6 +14,10 @@ use App\Models\Order;
  * It compares with the stored row, because the model being saved can be just as old.
  * Attempts can only be added or closed. The payment changes only when another recorded
  * attempt pays the order. Everything else in the column is left as it was given.
+ *
+ * The row lock lasts until the save only inside a transaction, as in MarkOrderAsPaid and
+ * RevolutPaymentMethod. A plain save() has none, so there it is an ordinary read, and a change
+ * made between that read and the update is still lost.
  */
 final class KeepRevolutOrderData
 {
@@ -51,17 +55,18 @@ final class KeepRevolutOrderData
     }
 
     /**
+     * A stored attempt stays as it is; of the given one only `closed` counts.
+     *
      * @param  array<mixed>  $stored
      * @return array<mixed>
      */
     private function mergeAttempts(array $stored, mixed $given): array
     {
-        $merged = is_array($given) ? $given : [];
+        $given = is_array($given) ? $given : [];
+        $merged = array_replace($given, $stored);
 
         foreach ($stored as $revolutOrderId => $attempt) {
-            if (!is_array($merged[$revolutOrderId] ?? null)) {
-                $merged[$revolutOrderId] = $attempt;
-            } elseif (is_array($attempt) && ($attempt['closed'] ?? false) === true) {
+            if (is_array($attempt) && ($given[$revolutOrderId]['closed'] ?? false) === true) {
                 $merged[$revolutOrderId]['closed'] = true;
             }
         }

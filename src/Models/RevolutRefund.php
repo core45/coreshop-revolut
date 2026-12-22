@@ -26,7 +26,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property bool $was_unknown
  * @property CarbonImmutable $sent_at
  * @property CarbonImmutable|null $resolved_at
- * @property CarbonImmutable|null $reported_at
+ * @property CarbonImmutable|null $reported_at when the log asked a person to look for this refund
  */
 final class RevolutRefund extends Model
 {

@@ -26,9 +26,9 @@ return new class extends Migration
             $table->id();
             $table->unsignedBigInteger('order_id')->index();
             // The Revolut order the money goes back from.
-            $table->string('payment_id', 100);
+            $table->string('payment_id', 100)->index();
             // The Revolut order of the refund itself, null until Revolut named it.
-            $table->string('refund_id', 100)->nullable();
+            $table->string('refund_id', 100)->nullable()->index();
             // Also sent as merchant_order_data.reference, to find the refund at Revolut.
             $table->string('idempotency_key', 50)->unique();
             // Minor units of 'currency'.

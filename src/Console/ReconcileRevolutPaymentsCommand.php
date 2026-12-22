@@ -17,6 +17,7 @@ use Core45\Revolut\Exceptions\RevolutApiException;
 use Core45\Revolut\Models\RevolutRefund;
 use Core45\Revolut\RevolutPaymentMethod;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
@@ -61,6 +62,9 @@ final class ReconcileRevolutPaymentsCommand extends Command
      * No look-back window: a refund can be made long after the order. Orders set back to
      * unpaid or deleted count too, because Revolut may still be working on their refund.
      *
+     * A refund the log has asked a person to look for is checked once a day only.
+     * RefundRevolutPayment::settle() touches its row, so `updated_at` is the last check.
+     *
      * @return string|null the summary line, null when there was nothing to check
      */
     private function reconcileRefunds(?string $uuid, RefundRevolutPayment $refundPayment): ?string
@@ -71,6 +75,10 @@ final class ReconcileRevolutPaymentsCommand extends Command
 
         if ($uuid !== null) {
             $query->whereIn('order_id', Order::query()->withTrashed()->where('uuid', $uuid)->select('id'));
+        } else {
+            $query->where(static fn (Builder $query): Builder => $query
+                ->whereNull('reported_at')
+                ->orWhere('updated_at', '<=', now()->subDay()));
         }
 
         $checked = 0;

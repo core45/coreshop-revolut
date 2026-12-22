@@ -26,6 +26,7 @@ return [
     'unclear_answer' => 'niejasna odpowiedź z Revolut',
     'internal_error' => 'błąd sklepu, szczegóły w logu',
     'unfinished' => 'Najpierw odśwież stronę. Teraz nic nie wysłano. Wynik wcześniejszego zwrotu kwoty :amount jest nadal nieznany i te pieniądze mogą być już w drodze. Po odświeżeniu kliknij „Zwrot płatności” i wpisz :number w polu kwoty: sklep nie wyśle pieniędzy dwa razy. Nie wykonuj tego zwrotu w panelu Revolut.',
+    'not_checked' => 'Teraz nic nie wysłano. Wynik wcześniejszego zwrotu kwoty :amount jest nadal nieznany i nie udało się teraz sprawdzić go w Revolut. Spróbuj ponownie za kilka minut. Nie wykonuj tego zwrotu w panelu Revolut. (:reason)',
     'too_old' => 'Teraz nic nie wysłano. Wynik wcześniejszego zwrotu kwoty :amount jest nadal nieznany, a na bezpieczne powtórzenie jest już za późno. Sklep nadal pyta Revolut. Spróbuj ponownie po :until; jeśli wynik nadal będzie nieznany, przeczytasz tutaj, co zrobić. Do tego czasu nie wykonuj tego zwrotu w panelu Revolut.',
     'check_revolut' => 'Teraz nic nie wysłano. Sklep nie zdołał ustalić, co się stało ze zwrotem kwoty :amount z :date. Otwórz tę płatność w panelu Revolut i sprawdź, czy te pieniądze zostały zwrócone. Jeśli nie, wykonaj zwrot tam. Każdy inny zwrot dla tego zamówienia również wykonaj w panelu Revolut.',
     'already_sent' => 'Teraz nic nie wysłano. Wcześniejszy zwrot kwoty :amount, którego wynik był nieznany, dotarł do Revolut, więc nie powtarzaj go. Jeśli chcesz zwrócić kolejne :amount, możesz to zrobić tutaj po :until.',

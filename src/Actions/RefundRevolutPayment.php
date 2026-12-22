@@ -63,8 +63,8 @@ final class RefundRevolutPayment
         }
 
         // An unknown refund may cover the whole payment, and staff must be able to repeat it.
-        return $payment['amount'] > $this->savedAmount($order, $payment['order_id'])
-            || $this->unknownRefunds($order, $payment['order_id'])->exists();
+        return $payment['amount'] > $this->savedAmount($payment['order_id'])
+            || $this->unknownRefunds($payment['order_id'])->exists();
     }
 
     /**
@@ -107,18 +107,34 @@ final class RefundRevolutPayment
 
         try {
             $refund->refresh();
-
-            if ($refund->state === RefundState::Processing) {
-                $this->follow($refund);
-            } elseif ($refund->state === RefundState::Requested) {
-                try {
-                    $this->resolve($refund);
-                } finally {
-                    $this->reportUnresolved($refund);
-                }
-            }
+            $this->ask($refund);
         } finally {
+            // The reconcile command reads from this when a reported refund was last checked.
+            if ($refund->reported_at !== null) {
+                $refund->touch();
+            }
+
             $lock->release();
+        }
+    }
+
+    /**
+     * @throws RevolutApiException
+     */
+    private function ask(RevolutRefund $refund): void
+    {
+        if ($refund->state === RefundState::Processing) {
+            $this->follow($refund);
+
+            return;
+        }
+
+        if ($refund->state === RefundState::Requested) {
+            try {
+                $this->resolve($refund);
+            } finally {
+                $this->reportUnresolved($refund);
+            }
         }
     }
 
@@ -141,7 +157,7 @@ final class RefundRevolutPayment
             throw $this->error('full_only', ['currency' => $payment['currency'], 'number' => (string) $order->total]);
         }
 
-        $this->refuseRepeatOfSentRefund($order, $amount, $isFull);
+        $this->refuseRepeatOfSentRefund($payment['order_id'], $amount, $isFull);
 
         if ($this->finishUnknown($order, $payment['order_id'], $amount, $isFull)) {
             return;
@@ -164,10 +180,10 @@ final class RefundRevolutPayment
      *
      * @throws RevolutApiException
      */
-    private function refuseRepeatOfSentRefund(Order $order, int $amount, bool $isFull): void
+    private function refuseRepeatOfSentRefund(string $paymentId, int $amount, bool $isFull): void
     {
         $sent = RevolutRefund::query()
-            ->where('order_id', $order->id)
+            ->where('payment_id', $paymentId)
             ->where('was_unknown', true)
             ->whereIn('state', [RefundState::Processing, RefundState::Completed])
             ->where('resolved_at', '>', now()->subHours(self::REPEAT_GUARD_HOURS))
@@ -192,52 +208,49 @@ final class RefundRevolutPayment
      */
     private function finishUnknown(Order $order, string $paymentId, int $amount, bool $isFull): bool
     {
-        foreach ($this->unknownRefunds($order, $paymentId)->oldest('id')->get() as $refund) {
+        foreach ($this->unknownRefunds($paymentId)->oldest('id')->get() as $refund) {
             $isRepeat = $this->isRepeatOf($refund, $amount, $isFull);
-            $wasLookedUp = $this->tryToResolve($refund);
+            $this->resolveOrRefuse($refund);
 
-            if ($refund->state === RefundState::Failed) {
-                continue;
-            }
+            if ($refund->state === RefundState::Requested) {
+                $this->refuseLateRepeat($refund);
 
-            if ($refund->state !== RefundState::Requested) {
-                if ($isRepeat) {
-                    return true;
+                if (!$isRepeat) {
+                    throw $this->error('unfinished', [
+                        'amount' => $refund->formattedAmount(),
+                        'number' => $this->numberToEnter($order, $refund),
+                    ]);
                 }
 
-                continue;
+                $this->send($order, $refund, isRepeated: true);
+
+                return true;
             }
 
-            $this->refuseLateRepeat($refund);
-
-            if (!$isRepeat || !$wasLookedUp) {
-                throw $this->error('unfinished', [
-                    'amount' => $refund->formattedAmount(),
-                    'number' => $this->numberToEnter($order, $refund),
-                ]);
+            if ($isRepeat && $refund->state !== RefundState::Failed) {
+                return true;
             }
-
-            $this->send($order, $refund, isRepeated: true);
-
-            return true;
         }
 
         return false;
     }
 
     /**
-     * @return bool whether Revolut answered
+     * Nothing may be sent, and no conclusion drawn, after a lookup that failed.
+     *
+     * @throws RevolutApiException when the refund could not be looked up
      */
-    private function tryToResolve(RevolutRefund $refund): bool
+    private function resolveOrRefuse(RevolutRefund $refund): void
     {
         try {
             $this->resolve($refund);
-
-            return true;
         } catch (RevolutApiException $exception) {
             report($exception);
 
-            return false;
+            throw $this->error('not_checked', [
+                'amount' => $refund->formattedAmount(),
+                'reason' => $this->neutralReason($exception),
+            ], $exception);
         }
     }
 
@@ -284,11 +297,11 @@ final class RefundRevolutPayment
         return DB::transaction(function () use ($order, $payment, $amount, $isFull, $refundedAtRevolut): RevolutRefund {
             Order::query()->withTrashed()->whereKey($order->getKey())->lockForUpdate()->firstOrFail();
 
-            if ($this->unknownRefunds($order, $payment['order_id'])->exists()) {
+            if ($this->unknownRefunds($payment['order_id'])->exists()) {
                 throw $this->error('running');
             }
 
-            $remaining = $payment['amount'] - max($refundedAtRevolut, $this->savedAmount($order, $payment['order_id']));
+            $remaining = $payment['amount'] - max($refundedAtRevolut, $this->savedAmount($payment['order_id']));
 
             if ($remaining < 1) {
                 throw $this->error('nothing_left');
@@ -433,16 +446,29 @@ final class RefundRevolutPayment
             // The list leaves out the payments, and only they tell that a refund was declined.
             $found = $this->read($listed->id);
 
-            if ($found->reference !== $refund->idempotency_key) {
-                throw new RevolutApiException('Revolut found an order with another reference');
+            if (!$this->isAnswerAbout($refund, $found, $found->reference ?? $listed->reference)) {
+                throw new RevolutApiException('Revolut found an order that is not the refund asked for');
             }
 
             if ($this->stateOf($found) !== RefundState::Failed) {
-                return $found;
+                break;
             }
         }
 
         return $found;
+    }
+
+    /**
+     * Revolut does not promise to return the reference, so a missing one is accepted. Another
+     * one never is.
+     */
+    private function isAnswerAbout(RevolutRefund $refund, RevolutOrder $found, ?string $reference): bool
+    {
+        return in_array($reference, [null, $refund->idempotency_key], true)
+            && $found->type === 'refund'
+            && $found->relatedOrderId === $refund->payment_id
+            && $found->amount === $refund->amount
+            && $found->currency === $refund->currency;
     }
 
     /**
@@ -454,7 +480,6 @@ final class RefundRevolutPayment
     private function hasUnexplainedMoney(RevolutRefund $refund): bool
     {
         $explained = (int) RevolutRefund::query()
-            ->where('order_id', $refund->order_id)
             ->where('payment_id', $refund->payment_id)
             ->where('state', RefundState::Completed)
             ->sum('amount');
@@ -529,10 +554,9 @@ final class RefundRevolutPayment
      * What the shop sent back of this payment, or may have sent. An order that was refunded
      * and paid again has refunds of the older payment too.
      */
-    private function savedAmount(Order $order, string $paymentId): int
+    private function savedAmount(string $paymentId): int
     {
         return (int) RevolutRefund::query()
-            ->where('order_id', $order->id)
             ->where('payment_id', $paymentId)
             ->where('state', '!=', RefundState::Failed)
             ->sum('amount');
@@ -541,10 +565,9 @@ final class RefundRevolutPayment
     /**
      * @return Builder<RevolutRefund>
      */
-    private function unknownRefunds(Order $order, string $paymentId): Builder
+    private function unknownRefunds(string $paymentId): Builder
     {
         return RevolutRefund::query()
-            ->where('order_id', $order->id)
             ->where('payment_id', $paymentId)
             ->where('state', RefundState::Requested);
     }
@@ -589,11 +612,15 @@ final class RefundRevolutPayment
     }
 
     /**
-     * What staff have to enter in the amount field to repeat $refund.
+     * What staff have to enter in the amount field to repeat $refund. A full refund, also of
+     * another currency, is asked for with the order total: the form accepts nothing higher,
+     * and handle() takes nothing lower for a full one.
      */
     private function numberToEnter(Order $order, RevolutRefund $refund): string
     {
-        return (string) ($this->isBaseCurrency($refund->currency) ? $refund->amount : $order->total);
+        $isPartial = !$refund->is_full && $this->isBaseCurrency($refund->currency);
+
+        return (string) ($isPartial ? $refund->amount : $order->total);
     }
 
     /**
@@ -608,9 +635,12 @@ final class RefundRevolutPayment
         });
     }
 
+    /**
+     * In the time zone of the shop, which is named because staff may live in another one.
+     */
     private function formatTime(?CarbonInterface $time): string
     {
-        return (string) $time?->format('d.m.Y H:i');
+        return (string) $time?->setTimezone((string) config('app.timezone', 'UTC'))->format('d.m.Y H:i T');
     }
 
     /**
