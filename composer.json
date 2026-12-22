@@ -1,0 +1,49 @@
+{
+    "name": "core45/coreshop-revolut",
+    "description": "Revolut Pay payment gateway for Coreshop",
+    "type": "library",
+    "license": "BSD-2-Clause",
+    "keywords": [
+        "laravel",
+        "coreshop",
+        "payments",
+        "revolut",
+        "revolut-pay"
+    ],
+    "authors": [
+        {
+            "name": "Core45",
+            "email": "info@core45.com"
+        }
+    ],
+    "require": {
+        "php": "^8.4",
+        "core45/coreshop-payments-core": "^1.2",
+        "illuminate/http": "^13.0",
+        "illuminate/routing": "^13.0",
+        "illuminate/support": "^13.0"
+    },
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/core45/coreshop-payments-core"
+        }
+    ],
+    "autoload": {
+        "psr-4": {
+            "Core45\\Revolut\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Core45\\Revolut\\RevolutServiceProvider"
+            ]
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true
+}

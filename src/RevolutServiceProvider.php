@@ -1,0 +1,52 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Core45\Revolut;
+
+use Core45\Payments\Enums\PaymentMethodId;
+use Core45\Payments\PaymentMethodRegistry;
+use Illuminate\Support\ServiceProvider;
+
+final class RevolutServiceProvider extends ServiceProvider
+{
+    public const string WEBHOOK_PATH = 'payment/revolut/webhook';
+
+    /**
+     * Whether all three credentials are set. A half-configured gateway must not take orders.
+     */
+    public static function isConfigured(): bool
+    {
+        return filled(config('revolut.secret_key'))
+            && filled(config('revolut.public_key'))
+            && filled(config('revolut.webhook_secret'));
+    }
+
+    public function register(): void
+    {
+        $this->mergeConfigFrom(__DIR__.'/../config/revolut.php', 'revolut');
+    }
+
+    public function boot(): void
+    {
+        // extend() MUST run in boot(), not register(): the registry singleton is bound by
+        // PaymentsCoreServiceProvider::register(), and providers load alphabetically, so
+        // resolving it earlier would build a throwaway instance (see IngPayServiceProvider).
+        $this->app->make(PaymentMethodRegistry::class)->extend(
+            PaymentMethodId::Revolut->value,
+            RevolutPaymentMethod::class,
+            [
+                'active' => (bool) config('revolut.active'),
+                'show_on_frontend' => (bool) config('revolut.show_on_frontend'),
+                'pos' => false,
+            ],
+        );
+
+        $this->publishes([
+            __DIR__.'/../config/revolut.php' => config_path('revolut.php'),
+        ], 'revolut-config');
+
+        $this->loadTranslationsFrom(__DIR__.'/../resources/lang', 'revolut');
+        $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
+    }
+}
