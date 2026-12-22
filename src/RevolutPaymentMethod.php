@@ -7,13 +7,20 @@ namespace Core45\Revolut;
 use App\Models\Order;
 use Core45\Payments\AbstractPaymentMethod;
 use Core45\Payments\Enums\PaymentMethodId;
+use Core45\Revolut\DTO\RevolutOrder;
 use Core45\Revolut\Exceptions\RevolutApiException;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Revolut Pay, payment method ID 14.
  */
 final class RevolutPaymentMethod extends AbstractPaymentMethod
 {
+    /** The value of `orders.payment_gateway_name`. */
+    public const string GATEWAY = 'revolut';
+
+    private const string ATTEMPTS_KEY = 'revolut_attempts';
+
     public function getId(): int
     {
         return PaymentMethodId::Revolut->value;
@@ -90,5 +97,123 @@ final class RevolutPaymentMethod extends AbstractPaymentMethod
     public function orderCurrency(Order $order): string
     {
         return strtoupper((string) ($order->currency_code ?: config('money.defaultCurrency', 'PLN')));
+    }
+
+    /**
+     * Payment attempts this shop started, keyed by Revolut order id, oldest first. Entries
+     * that cannot be used are left out.
+     *
+     * Sorted by `created_at`, because MySQL does not keep the key order of a JSON column.
+     *
+     * @return array<string, array{token: string, amount: int, currency: string, created_at: string, closed: bool}>
+     */
+    public function attemptsFor(Order $order): array
+    {
+        $attempts = [];
+
+        foreach ($this->storedAttempts($order) as $revolutOrderId => $attempt) {
+            $token = $attempt['token'] ?? null;
+            $amount = $attempt['amount'] ?? null;
+            $currency = $attempt['currency'] ?? null;
+            $createdAt = $attempt['created_at'] ?? null;
+
+            if (!is_string($token) || $token === '' || !is_int($amount) || !is_string($currency)) {
+                continue;
+            }
+
+            $attempts[$revolutOrderId] = [
+                'token' => $token,
+                'amount' => $amount,
+                'currency' => strtoupper($currency),
+                'created_at' => is_string($createdAt) ? $createdAt : '',
+                'closed' => ($attempt['closed'] ?? false) === true,
+            ];
+        }
+
+        uasort($attempts, static fn (array $a, array $b): int => strcmp($a['created_at'], $b['created_at']));
+
+        return $attempts;
+    }
+
+    /**
+     * Saves $remote as an open attempt and as the order's current gateway order.
+     *
+     * @param  int  $amount  the amount asked for, in minor units of $currency
+     *
+     * @throws RevolutApiException when Revolut sent no token to pay the attempt with
+     */
+    public function recordAttempt(Order $order, RevolutOrder $remote, int $amount, string $currency): void
+    {
+        if ($remote->token === null) {
+            throw new RevolutApiException('Revolut returned an order without a token.');
+        }
+
+        $attempt = [
+            'token' => $remote->token,
+            'amount' => $amount,
+            'currency' => strtoupper($currency),
+            'created_at' => (string) now()->toJSON(),
+            'closed' => false,
+        ];
+
+        $this->updateAttempts($order, static function (Order $locked, array $attempts) use ($remote, $attempt): array {
+            // A webhook may have confirmed an earlier attempt meanwhile; keep the id that paid.
+            if (!$locked->paid) {
+                $locked->payment_gateway_name = self::GATEWAY;
+                $locked->payment_gateway_order_id = $remote->id;
+            }
+
+            $attempts[$remote->id] = $attempt;
+
+            return $attempts;
+        });
+    }
+
+    /**
+     * Marks an attempt as cancelled or failed at Revolut, so it is not asked about again.
+     * An unknown id changes nothing.
+     */
+    public function closeAttempt(Order $order, string $revolutOrderId): void
+    {
+        $this->updateAttempts($order, static function (Order $locked, array $attempts) use ($revolutOrderId): array {
+            if (isset($attempts[$revolutOrderId])) {
+                $attempts[$revolutOrderId]['closed'] = true;
+            }
+
+            return $attempts;
+        });
+    }
+
+    /**
+     * Changes the stored attempts on a locked, freshly read row, then refreshes $order. The
+     * passed model may be older than the row, and other code keeps its own keys in `data`.
+     *
+     * @param  \Closure(Order, array<string, array<string, mixed>>): array<string, array<string, mixed>>  $change
+     */
+    private function updateAttempts(Order $order, \Closure $change): void
+    {
+        DB::transaction(function () use ($order, $change): void {
+            $locked = Order::query()->withTrashed()->whereKey($order->getKey())->lockForUpdate()->firstOrFail();
+            $before = $this->storedAttempts($locked);
+            $after = $change($locked, $before);
+
+            if ($after !== $before) {
+                $locked->data = [...(array) $locked->data, self::ATTEMPTS_KEY => $after];
+            }
+
+            $locked->save();
+        });
+
+        $order->refresh();
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    private function storedAttempts(Order $order): array
+    {
+        $attempts = ((array) $order->data)[self::ATTEMPTS_KEY] ?? null;
+
+        return is_array($attempts) ? array_filter($attempts, is_array(...)) : [];
     }
 }
