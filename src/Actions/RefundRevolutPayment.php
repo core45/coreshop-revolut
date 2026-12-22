@@ -5,14 +5,16 @@ declare(strict_types=1);
 namespace Core45\Revolut\Actions;
 
 use App\Models\Order;
-use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Core45\Revolut\Contracts\RevolutClient;
 use Core45\Revolut\DTO\RevolutOrder;
-use Core45\Revolut\DTO\SavedRefund;
 use Core45\Revolut\Enums\RefundState;
 use Core45\Revolut\Enums\RevolutOrderState;
 use Core45\Revolut\Exceptions\RevolutApiException;
+use Core45\Revolut\Models\RevolutRefund;
 use Illuminate\Contracts\Cache\Lock;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -22,8 +24,9 @@ use Illuminate\Support\Str;
  * Sends refunds and follows them until Revolut reports the final result.
  *
  * Every refund is saved as `requested` before it is sent, so a request whose answer is lost
- * is known afterwards. While it is unclear whether such a request moved money, nothing new
- * is sent. Exception messages are shown to staff as they are.
+ * is known afterwards. Such a refund is looked up at Revolut by its idempotency key, which is
+ * also its order reference there. While its result is unknown, nothing new is sent. Exception
+ * messages are shown to staff as they are.
  */
 final class RefundRevolutPayment
 {
@@ -35,14 +38,16 @@ final class RefundRevolutPayment
     private const int RESEND_HOURS = 24;
 
     /**
-     * Revolut finishes a refund within 2 days, and a request is repeated for RESEND_HOURS at
-     * most. After this many hours Revolut counts it as refunded, or it never happened.
+     * How long the amount of a refund whose result was unknown is refused afterwards. Staff
+     * were told to repeat it, and may do so after it has gone through.
      */
-    private const int FINAL_HOURS = 72;
+    private const int REPEAT_GUARD_HOURS = 24;
 
-    private const int LOCK_SECONDS = 60;
-
-    private const string REFUNDS_KEY = 'revolut_refunds';
+    /**
+     * RESEND_HOURS plus the 2 days Revolut takes at most, and a day to spare. A refund that
+     * Revolut does not know by now can be given up.
+     */
+    private const int FINAL_HOURS = 96;
 
     public function __construct(private readonly RevolutClient $client) {}
 
@@ -57,11 +62,9 @@ final class RefundRevolutPayment
             return false;
         }
 
-        $refunds = $this->refundsOf($order, $payment['order_id']);
-
         // An unknown refund may cover the whole payment, and staff must be able to repeat it.
-        return $payment['amount'] > $this->countedAmount($refunds)
-            || $this->requested($refunds) !== null;
+        return $payment['amount'] > $this->savedAmount($order, $payment['order_id'])
+            || $this->unknownRefunds($order, $payment['order_id'])->exists();
     }
 
     /**
@@ -75,7 +78,7 @@ final class RefundRevolutPayment
      */
     public function handle(Order $order, int $amount): void
     {
-        $lock = $this->lock($order);
+        $lock = $this->lock($order->id);
 
         if (!$lock->get()) {
             throw $this->error('running');
@@ -89,13 +92,13 @@ final class RefundRevolutPayment
     }
 
     /**
-     * Finds out what became of the unfinished refunds. Never sends money.
+     * Finds out what became of an unfinished refund. Never sends money.
      *
-     * A refund that cannot be checked is reported and stays as it is.
+     * @throws RevolutApiException when Revolut cannot be asked; the refund stays as it is
      */
-    public function settle(Order $order): void
+    public function settle(RevolutRefund $refund): void
     {
-        $lock = $this->lock($order);
+        $lock = $this->lock($refund->order_id);
 
         // A refund is being sent right now; the next run looks at its result.
         if (!$lock->get()) {
@@ -103,61 +106,20 @@ final class RefundRevolutPayment
         }
 
         try {
-            $order->refresh();
+            $refund->refresh();
 
-            // Those with an id first: their results help to judge the others.
-            [$named, $unnamed] = collect($this->unfinished($order))
-                ->partition(static fn (SavedRefund $refund): bool => $refund->id !== null);
-
-            foreach ($named as $refund) {
-                $this->reportFailure(fn () => $this->follow($order, $refund));
-            }
-
-            foreach ($unnamed as $refund) {
-                $this->reportFailure(fn () => $this->resolve(
-                    $order,
-                    $refund,
-                    $this->read($refund->paymentId)->refundedAmount,
-                ));
+            if ($refund->state === RefundState::Processing) {
+                $this->follow($refund);
+            } elseif ($refund->state === RefundState::Requested) {
+                try {
+                    $this->resolve($refund);
+                } finally {
+                    $this->reportUnresolved($refund);
+                }
             }
         } finally {
             $lock->release();
         }
-    }
-
-    /**
-     * Unfinished refunds the current keys can ask about.
-     *
-     * @return list<SavedRefund>
-     */
-    public function unfinished(Order $order): array
-    {
-        if ($this->payment($order) === null) {
-            return [];
-        }
-
-        return array_values(array_filter(
-            $this->savedRefunds($order),
-            static fn (SavedRefund $refund): bool => $refund->isUnfinished(),
-        ));
-    }
-
-    /**
-     * @return array<string, SavedRefund> by idempotency key
-     */
-    public function savedRefunds(Order $order): array
-    {
-        $refunds = [];
-
-        foreach ($this->storedEntries($order) as $key => $entry) {
-            $refund = is_array($entry) ? SavedRefund::fromStored((string) $key, $entry) : null;
-
-            if ($refund !== null) {
-                $refunds[$refund->key] = $refund;
-            }
-        }
-
-        return $refunds;
     }
 
     private function refund(Order $order, int $amount): void
@@ -174,170 +136,191 @@ final class RefundRevolutPayment
         }
 
         $isFull = $amount >= (int) $order->total;
-        $isBaseCurrency = $payment['currency'] === strtoupper((string) config('money.defaultCurrency', 'PLN'));
 
-        if (!$isFull && !$isBaseCurrency) {
-            throw $this->error('full_only', ['currency' => $payment['currency']]);
+        if (!$isFull && !$this->isBaseCurrency($payment['currency'])) {
+            throw $this->error('full_only', ['currency' => $payment['currency'], 'number' => (string) $order->total]);
         }
 
-        // A full refund never sends more than the amount staff confirmed: the order total may
-        // have been lowered after the payment. In another currency the two do not compare.
-        $amountFor = static fn (int $remaining): int => match (true) {
-            !$isBaseCurrency => $remaining,
-            $isFull => min($amount, $remaining),
-            default => $amount,
-        };
+        $this->refuseRepeatOfSentRefund($order, $amount, $isFull);
 
-        $refundedAtRevolut = $this->refundedAtRevolut($payment['order_id']);
-
-        if ($this->finishUnknown($order, $payment, $amountFor, $refundedAtRevolut)) {
+        if ($this->finishUnknown($order, $payment['order_id'], $amount, $isFull)) {
             return;
         }
 
-        $this->refuseRetryOfKnownRefund($order, $payment, $amountFor, $refundedAtRevolut);
+        try {
+            $refundedAtRevolut = $this->read($payment['order_id'])->refundedAmount;
+        } catch (RevolutApiException $exception) {
+            report($exception);
 
-        $this->send($order, $this->open($order, $payment, $amountFor, $refundedAtRevolut), isRepeated: false);
+            throw $this->error('unavailable', ['reason' => $this->neutralReason($exception)], $exception);
+        }
+
+        $this->send($order, $this->open($order, $payment, $amount, $isFull, $refundedAtRevolut), isRepeated: false);
     }
 
     /**
-     * Deals with a refund whose result is unknown, before any new one.
+     * Staff were told to repeat a refund with an unknown result, and meanwhile it went
+     * through. Taking the repetition for a new refund would pay twice, whoever makes it.
      *
-     * @param  array{order_id: string, amount: int, currency: string}  $payment
-     * @param  \Closure(int): int  $amountFor  the amount to refund when that much is left
+     * @throws RevolutApiException
+     */
+    private function refuseRepeatOfSentRefund(Order $order, int $amount, bool $isFull): void
+    {
+        $sent = RevolutRefund::query()
+            ->where('order_id', $order->id)
+            ->where('was_unknown', true)
+            ->whereIn('state', [RefundState::Processing, RefundState::Completed])
+            ->where('resolved_at', '>', now()->subHours(self::REPEAT_GUARD_HOURS))
+            ->latest('resolved_at')
+            ->get()
+            ->first(fn (RevolutRefund $refund): bool => $this->isRepeatOf($refund, $amount, $isFull));
+
+        if ($sent !== null) {
+            throw $this->error('already_sent', [
+                'amount' => $sent->formattedAmount(),
+                'until' => $this->formatTime($sent->resolved_at?->addHours(self::REPEAT_GUARD_HOURS)),
+            ]);
+        }
+    }
+
+    /**
+     * Deals with refunds whose result is unknown, before any new one.
+     *
      * @return bool whether the refund staff asked for is done with
      *
-     * @throws RevolutApiException while the unknown refund stands in the way
+     * @throws RevolutApiException while an unknown refund stands in the way
      */
-    private function finishUnknown(Order $order, array $payment, \Closure $amountFor, int $refundedAtRevolut): bool
+    private function finishUnknown(Order $order, string $paymentId, int $amount, bool $isFull): bool
     {
-        $unknown = $this->requested($this->refundsOf($order, $payment['order_id']));
+        foreach ($this->unknownRefunds($order, $paymentId)->oldest('id')->get() as $refund) {
+            $isRepeat = $this->isRepeatOf($refund, $amount, $isFull);
+            $wasLookedUp = $this->tryToResolve($refund);
 
-        if ($unknown === null) {
-            return false;
-        }
-
-        $isSameAmount = $this->isRepeatOf($order, $payment, $unknown, $amountFor, $refundedAtRevolut);
-        $resolved = $this->resolve($order, $unknown, $refundedAtRevolut);
-
-        if ($resolved->state === RefundState::Failed) {
-            return false;
-        }
-
-        if ($resolved->state !== RefundState::Requested) {
-            if ($isSameAmount) {
-                $this->save($order, $resolved->withResult($resolved->state));
+            if ($refund->state === RefundState::Failed) {
+                continue;
             }
 
-            return $isSameAmount;
+            if ($refund->state !== RefundState::Requested) {
+                if ($isRepeat) {
+                    return true;
+                }
+
+                continue;
+            }
+
+            $this->refuseLateRepeat($refund);
+
+            if (!$isRepeat || !$wasLookedUp) {
+                throw $this->error('unfinished', [
+                    'amount' => $refund->formattedAmount(),
+                    'number' => $this->numberToEnter($order, $refund),
+                ]);
+            }
+
+            $this->send($order, $refund, isRepeated: true);
+
+            return true;
         }
 
-        if ($resolved->isOlderThanHours(self::RESEND_HOURS)) {
-            throw $this->error('too_old', ['amount' => $resolved->formattedAmount()]);
-        }
-
-        if (!$isSameAmount) {
-            throw $this->error('unfinished', ['amount' => $resolved->formattedAmount()]);
-        }
-
-        $this->send($order, $resolved, isRepeated: true);
-
-        return true;
+        return false;
     }
 
     /**
-     * Staff were told to repeat a refund with an unknown result, and meanwhile the reconcile
-     * command found out that Revolut has it. Taking the repetition for a new refund would pay
-     * twice.
-     *
-     * @param  array{order_id: string, amount: int, currency: string}  $payment
-     * @param  \Closure(int): int  $amountFor
-     *
-     * @throws RevolutApiException once; after that staff know, and the same amount is a new refund
+     * @return bool whether Revolut answered
      */
-    private function refuseRetryOfKnownRefund(Order $order, array $payment, \Closure $amountFor, int $refundedAtRevolut): void
+    private function tryToResolve(RevolutRefund $refund): bool
     {
-        foreach ($this->refundsOf($order, $payment['order_id']) as $refund) {
-            if ($refund->retryExpected
-                && $refund->counts()
-                && $this->isRepeatOf($order, $payment, $refund, $amountFor, $refundedAtRevolut)
-            ) {
-                $this->save($order, $refund->withResult($refund->state));
+        try {
+            $this->resolve($refund);
 
-                throw $this->error('already_sent', ['amount' => $refund->formattedAmount()]);
-            }
+            return true;
+        } catch (RevolutApiException $exception) {
+            report($exception);
+
+            return false;
         }
     }
 
     /**
-     * Whether staff ask for the same amount as $refund. "All that is left" is taken as it was
-     * without $refund, so repeating a full refund matches it.
-     *
-     * @param  array{order_id: string, amount: int, currency: string}  $payment
-     * @param  \Closure(int): int  $amountFor
+     * @throws RevolutApiException when the original key is too old to be sent again
      */
-    private function isRepeatOf(Order $order, array $payment, SavedRefund $refund, \Closure $amountFor, int $refundedAtRevolut): bool
+    private function refuseLateRepeat(RevolutRefund $refund): void
     {
-        $others = $this->countedAmount($this->refundsOf($order, $payment['order_id'], $refund));
-
-        if ($refundedAtRevolut >= $refund->refundedElsewhere + $others + $refund->amount) {
-            $refundedAtRevolut -= $refund->amount;
+        if ($refund->isOlderThanHours(self::FINAL_HOURS)) {
+            throw $this->error('check_revolut', [
+                'amount' => $refund->formattedAmount(),
+                'date' => $this->formatTime($refund->sent_at),
+            ]);
         }
 
-        return $refund->amount === $amountFor($payment['amount'] - max($refundedAtRevolut, $others));
+        if ($refund->isOlderThanHours(self::RESEND_HOURS)) {
+            throw $this->error('too_old', [
+                'amount' => $refund->formattedAmount(),
+                'until' => $this->formatTime($refund->sent_at->addHours(self::FINAL_HOURS)),
+            ]);
+        }
+    }
+
+    /**
+     * Two full refunds are the same request even when the order total changed in between.
+     */
+    private function isRepeatOf(RevolutRefund $refund, int $amount, bool $isFull): bool
+    {
+        return ($isFull && $refund->is_full) || $amount === $refund->amount;
     }
 
     /**
      * Saves a new refund as `requested`.
      *
-     * Everything is decided on the locked row, so two processes cannot both open one, even
-     * if the cache lock was lost.
+     * Everything is decided while the order row is locked, so two processes cannot both open
+     * one, even if the cache lock was lost.
      *
      * @param  array{order_id: string, amount: int, currency: string}  $payment
-     * @param  \Closure(int): int  $amountFor
      *
      * @throws RevolutApiException when less is left than asked for
      */
-    private function open(Order $order, array $payment, \Closure $amountFor, int $refundedAtRevolut): SavedRefund
+    private function open(Order $order, array $payment, int $amount, bool $isFull, int $refundedAtRevolut): RevolutRefund
     {
-        $refund = DB::transaction(function () use ($order, $payment, $amountFor, $refundedAtRevolut): SavedRefund {
-            $locked = $this->lockedRow($order);
-            $refunds = $this->refundsOf($locked, $payment['order_id']);
+        return DB::transaction(function () use ($order, $payment, $amount, $isFull, $refundedAtRevolut): RevolutRefund {
+            Order::query()->withTrashed()->whereKey($order->getKey())->lockForUpdate()->firstOrFail();
 
-            if ($this->requested($refunds) !== null) {
+            if ($this->unknownRefunds($order, $payment['order_id'])->exists()) {
                 throw $this->error('running');
             }
 
-            $counted = $this->countedAmount($refunds);
-            $remaining = $payment['amount'] - max($refundedAtRevolut, $counted);
+            $remaining = $payment['amount'] - max($refundedAtRevolut, $this->savedAmount($order, $payment['order_id']));
 
             if ($remaining < 1) {
                 throw $this->error('nothing_left');
             }
 
-            $amount = $amountFor($remaining);
+            // A full refund never sends more than the amount staff confirmed: the order total
+            // may have been lowered after the payment. In another currency the two do not compare.
+            $toSend = match (true) {
+                !$this->isBaseCurrency($payment['currency']) => $remaining,
+                $isFull => min($amount, $remaining),
+                default => $amount,
+            };
 
-            if ($amount > $remaining) {
-                throw $this->error('too_much', ['remaining' => SavedRefund::formatAmount($remaining, $payment['currency'])]);
+            if ($toSend > $remaining) {
+                throw $this->error('too_much', [
+                    'remaining' => RevolutRefund::formatAmount($remaining, $payment['currency']),
+                    'number' => (string) $remaining,
+                ]);
             }
 
-            $refund = new SavedRefund(
-                key: (string) Str::uuid(),
-                id: null,
-                paymentId: $payment['order_id'],
-                amount: $amount,
-                currency: $payment['currency'],
-                state: RefundState::Requested,
-                createdAt: CarbonImmutable::now(),
-                refundedElsewhere: max(0, $refundedAtRevolut - $counted),
-            );
-            $this->store($locked, $refund);
-
-            return $refund;
+            return RevolutRefund::query()->create([
+                'order_id' => $order->id,
+                'payment_id' => $payment['order_id'],
+                'idempotency_key' => (string) Str::uuid(),
+                'amount' => $toSend,
+                'currency' => $payment['currency'],
+                'is_full' => $isFull,
+                'sandbox' => (bool) config('revolut.sandbox'),
+                'state' => RefundState::Requested,
+                'sent_at' => now(),
+            ]);
         });
-
-        $order->refresh();
-
-        return $refund;
     }
 
     /**
@@ -345,16 +328,16 @@ final class RefundRevolutPayment
      *
      * @throws RevolutApiException unless Revolut accepted the refund
      */
-    private function send(Order $order, SavedRefund $refund, bool $isRepeated): void
+    private function send(Order $order, RevolutRefund $refund, bool $isRepeated): void
     {
         try {
-            $remote = $this->client->refund($refund->paymentId, $refund->amount, $refund->currency, $refund->key);
+            $remote = $this->client->refund($refund->payment_id, $refund->amount, $refund->currency, $refund->idempotency_key);
             $state = $this->stateOf($remote);
-            $this->save($order, $refund->withResult($state, $remote->id));
+            $this->save($refund, $state, $isRepeated, $remote->id, $remote->declineReason);
         } catch (\Throwable $exception) {
             // A refused repetition says nothing about the first request.
             if (!$isRepeated && $this->isRefusal($exception)) {
-                $this->save($order, $refund->withResult(RefundState::Failed));
+                $this->save($refund, RefundState::Failed, wasUnknown: false, reason: $exception->getMessage());
 
                 throw $this->error('rejected', [
                     'amount' => $refund->formattedAmount(),
@@ -364,12 +347,10 @@ final class RefundRevolutPayment
 
             report($exception);
 
-            // Only a RevolutApiException message is known to carry no query bindings.
             throw $this->error('unknown', [
                 'amount' => $refund->formattedAmount(),
-                'reason' => $exception instanceof RevolutApiException
-                    ? $exception->getMessage()
-                    : (string) __('revolut::refunds.internal_error'),
+                'number' => $this->numberToEnter($order, $refund),
+                'reason' => $this->neutralReason($exception),
             ], $exception);
         }
 
@@ -408,67 +389,96 @@ final class RefundRevolutPayment
      *
      * @throws RevolutApiException
      */
-    private function follow(Order $order, SavedRefund $refund): void
+    private function follow(RevolutRefund $refund): void
     {
-        $remote = $this->read((string) $refund->id);
+        $remote = $this->read((string) $refund->refund_id);
         $state = $this->stateOf($remote);
 
         if ($state !== $refund->state) {
-            $this->change(
-                $order,
-                $refund,
-                $refund->withResult($state, retryExpected: $refund->retryExpected),
-                $remote->declineReason ?? 'no reason given',
-            );
+            $this->saveFound($refund, $state, $refund->was_unknown, $remote->id, $remote->declineReason);
         }
     }
 
     /**
-     * A refund Revolut has not named shows only in the amount Revolut counts as refunded.
-     * Saves what that amount proves; the refund stays as it is while it proves nothing.
-     */
-    private function resolve(Order $order, SavedRefund $refund, int $refundedAtRevolut): SavedRefund
-    {
-        $others = $this->refundsOf($order, $refund->paymentId, $refund);
-        $completed = array_filter($others, static fn (SavedRefund $other): bool => $other->state === RefundState::Completed);
-        $withoutOthers = $refund->refundedElsewhere + $refund->amount;
-
-        // Other refunds in progress may be counted by Revolut or not. They are assumed to be
-        // when looking for proof that this one arrived, and not to be when looking for proof
-        // that it did not.
-        $arrived = $refundedAtRevolut >= $withoutOthers + $this->countedAmount($others);
-        $missing = $refundedAtRevolut < $withoutOthers + $this->countedAmount($completed);
-        $isFinal = $refund->isOlderThanHours(self::FINAL_HOURS);
-
-        $state = match (true) {
-            $arrived => $isFinal ? RefundState::Completed : RefundState::Processing,
-            $missing && $isFinal => RefundState::Failed,
-            default => $refund->state,
-        };
-
-        if ($state === $refund->state) {
-            return $refund;
-        }
-
-        return $this->change(
-            $order,
-            $refund,
-            $refund->withResult($state, retryExpected: $refund->state === RefundState::Requested || $refund->retryExpected),
-            'not counted as refunded by Revolut',
-        );
-    }
-
-    /**
+     * Looks up a refund whose answer was lost, and gives it up only when it is old, Revolut
+     * does not know it, and no refunded money is left unexplained.
+     *
      * @throws RevolutApiException
      */
-    private function refundedAtRevolut(string $paymentId): int
+    private function resolve(RevolutRefund $refund): void
     {
-        try {
-            return $this->read($paymentId)->refundedAmount;
-        } catch (RevolutApiException $exception) {
-            report($exception);
+        $remote = $this->find($refund);
 
-            throw $this->error('unavailable', ['reason' => $exception->getMessage()], $exception);
+        if ($remote !== null) {
+            $this->saveFound($refund, $this->stateOf($remote), true, $remote->id, $remote->declineReason);
+
+            return;
+        }
+
+        if ($refund->isOlderThanHours(self::FINAL_HOURS) && !$this->hasUnexplainedMoney($refund)) {
+            $this->saveFound($refund, RefundState::Failed, true, reason: 'not found at Revolut');
+        }
+    }
+
+    /**
+     * The refund as Revolut knows it, or null when Revolut has none with this key.
+     *
+     * @throws RevolutApiException
+     */
+    private function find(RevolutRefund $refund): ?RevolutOrder
+    {
+        $found = null;
+
+        foreach ($this->client->findOrders($refund->idempotency_key) as $listed) {
+            // The list leaves out the payments, and only they tell that a refund was declined.
+            $found = $this->read($listed->id);
+
+            if ($found->reference !== $refund->idempotency_key) {
+                throw new RevolutApiException('Revolut found an order with another reference');
+            }
+
+            if ($this->stateOf($found) !== RefundState::Failed) {
+                return $found;
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * Whether Revolut counts more as refunded than the refunds known to be completed. One in
+     * progress may be counted or not, so it explains nothing yet.
+     *
+     * @throws RevolutApiException
+     */
+    private function hasUnexplainedMoney(RevolutRefund $refund): bool
+    {
+        $explained = (int) RevolutRefund::query()
+            ->where('order_id', $refund->order_id)
+            ->where('payment_id', $refund->payment_id)
+            ->where('state', RefundState::Completed)
+            ->sum('amount');
+
+        return $this->read($refund->payment_id)->refundedAmount > $explained;
+    }
+
+    /**
+     * Logs once that a person has to look for this refund.
+     */
+    private function reportUnresolved(RevolutRefund $refund): void
+    {
+        if ($refund->state !== RefundState::Requested || !$refund->isOlderThanHours(self::FINAL_HOURS)) {
+            return;
+        }
+
+        $isFirst = RevolutRefund::query()->whereKey($refund->id)->whereNull('reported_at')->update(['reported_at' => now()]) === 1;
+
+        if ($isFirst) {
+            Log::error('Revolut: the result of a refund is still unknown, check it in the Revolut panel', [
+                'order' => $refund->orderNumber(),
+                'amount' => $refund->amount,
+                'currency' => $refund->currency,
+            ]);
         }
     }
 
@@ -510,122 +520,105 @@ final class RefundRevolutPayment
         return ['order_id' => $orderId, 'amount' => $amount, 'currency' => strtoupper($currency)];
     }
 
-    /**
-     * The refunds of one payment. An order that was refunded and paid again has older ones.
-     *
-     * @return array<string, SavedRefund>
-     */
-    private function refundsOf(Order $order, string $paymentId, ?SavedRefund $except = null): array
+    private function isBaseCurrency(string $currency): bool
     {
-        return array_filter(
-            $this->savedRefunds($order),
-            static fn (SavedRefund $refund): bool => $refund->paymentId === $paymentId && $refund->key !== $except?->key,
-        );
+        return $currency === strtoupper((string) config('money.defaultCurrency', 'PLN'));
     }
 
     /**
-     * @param  array<string, SavedRefund>  $refunds
+     * What the shop sent back of this payment, or may have sent. An order that was refunded
+     * and paid again has refunds of the older payment too.
      */
-    private function requested(array $refunds): ?SavedRefund
+    private function savedAmount(Order $order, string $paymentId): int
     {
-        return array_find($refunds, static fn (SavedRefund $refund): bool => $refund->state === RefundState::Requested);
+        return (int) RevolutRefund::query()
+            ->where('order_id', $order->id)
+            ->where('payment_id', $paymentId)
+            ->where('state', '!=', RefundState::Failed)
+            ->sum('amount');
     }
 
     /**
-     * @param  array<string, SavedRefund>  $refunds
+     * @return Builder<RevolutRefund>
      */
-    private function countedAmount(array $refunds): int
+    private function unknownRefunds(Order $order, string $paymentId): Builder
     {
-        return array_sum(array_map(static fn (SavedRefund $refund): int => $refund->counts() ? $refund->amount : 0, $refunds));
+        return RevolutRefund::query()
+            ->where('order_id', $order->id)
+            ->where('payment_id', $paymentId)
+            ->where('state', RefundState::Requested);
     }
 
     /**
-     * Saves a result found by asking, unless the refund changed in the meantime.
-     *
-     * @return SavedRefund the refund as it is stored now
+     * Saves a result found by asking. Nobody is waiting for it, so a failure goes to the log.
      */
-    private function change(Order $order, SavedRefund $from, SavedRefund $to, string $failureReason): SavedRefund
+    private function saveFound(RevolutRefund $refund, RefundState $state, bool $wasUnknown, ?string $refundId = null, ?string $reason = null): void
     {
-        $changed = DB::transaction(function () use ($order, $from, $to): bool {
-            $locked = $this->lockedRow($order);
-            $current = $this->savedRefunds($locked)[$from->key] ?? null;
-
-            if ($current?->state !== $from->state) {
-                return false;
-            }
-
-            $this->store($locked, $to);
-
-            return true;
-        });
-
-        $order->refresh();
-
-        if (!$changed) {
-            return $this->savedRefunds($order)[$from->key] ?? $from;
-        }
-
-        if ($to->state === RefundState::Failed) {
+        if ($this->save($refund, $state, $wasUnknown, $refundId, $reason) && $state === RefundState::Failed) {
             Log::error('Revolut: refund failed, the customer did not get the money', [
-                'order' => $order->uuid,
-                'amount' => $to->amount,
-                'currency' => $to->currency,
-                'reason' => $failureReason,
+                'order' => $refund->orderNumber(),
+                'amount' => $refund->amount,
+                'currency' => $refund->currency,
+                'reason' => $reason ?? 'no reason given',
             ]);
         }
-
-        return $to;
-    }
-
-    private function save(Order $order, SavedRefund $refund): void
-    {
-        DB::transaction(fn () => $this->store($this->lockedRow($order), $refund));
-
-        $order->refresh();
     }
 
     /**
-     * Writes one refund into a locked row and leaves the rest of `orders.data` alone.
+     * Saves a result unless the refund changed in the meantime.
+     *
+     * @return bool whether it was saved
      */
-    private function store(Order $locked, SavedRefund $refund): void
+    private function save(RevolutRefund $refund, RefundState $state, bool $wasUnknown, ?string $refundId = null, ?string $reason = null): bool
     {
-        $locked->data = [
-            ...(array) $locked->data,
-            self::REFUNDS_KEY => [...$this->storedEntries($locked), $refund->key => $refund->toStored()],
+        $values = [
+            'state' => $state,
+            'was_unknown' => $wasUnknown,
+            'refund_id' => $refundId ?? $refund->refund_id,
+            'reason' => $state === RefundState::Failed && $reason !== null ? Str::limit($reason, 250, '') : null,
         ];
-        $locked->save();
-    }
 
-    /**
-     * @return array<mixed>
-     */
-    private function storedEntries(Order $order): array
-    {
-        $stored = ((array) $order->data)[self::REFUNDS_KEY] ?? null;
-
-        return is_array($stored) ? $stored : [];
-    }
-
-    private function lockedRow(Order $order): Order
-    {
-        return Order::query()->withTrashed()->whereKey($order->getKey())->lockForUpdate()->firstOrFail();
-    }
-
-    private function lock(Order $order): Lock
-    {
-        return Cache::lock("revolut:refund:{$order->id}", self::LOCK_SECONDS);
-    }
-
-    /**
-     * @param  \Closure(): mixed  $check
-     */
-    private function reportFailure(\Closure $check): void
-    {
-        try {
-            $check();
-        } catch (\Throwable $exception) {
-            report($exception);
+        if ($refund->state === RefundState::Requested) {
+            $values['resolved_at'] = now();
         }
+
+        $isSaved = RevolutRefund::query()->whereKey($refund->id)->where('state', $refund->state)->update($values) === 1;
+        $refund->refresh();
+
+        return $isSaved;
+    }
+
+    /**
+     * What staff have to enter in the amount field to repeat $refund.
+     */
+    private function numberToEnter(Order $order, RevolutRefund $refund): string
+    {
+        return (string) ($this->isBaseCurrency($refund->currency) ? $refund->amount : $order->total);
+    }
+
+    /**
+     * Why there is no clear answer, for people. The technical message is in the log.
+     */
+    private function neutralReason(\Throwable $exception): string
+    {
+        return (string) __('revolut::refunds.'.match (true) {
+            $exception->getPrevious() instanceof ConnectionException => 'no_answer',
+            $exception instanceof RevolutApiException && $exception->httpStatus !== null => 'unclear_answer',
+            default => 'internal_error',
+        });
+    }
+
+    private function formatTime(?CarbonInterface $time): string
+    {
+        return (string) $time?->format('d.m.Y H:i');
+    }
+
+    /**
+     * Outlasts the API calls it protects.
+     */
+    private function lock(int $orderId): Lock
+    {
+        return Cache::lock('revolut:refund:'.$orderId, max(60, 5 * (int) config('revolut.timeout', 10)));
     }
 
     /**

@@ -13,6 +13,7 @@ use Core45\Revolut\DTO\RevolutOrder;
 use Core45\Revolut\Enums\ConfirmationResult;
 use Core45\Revolut\Enums\RefundState;
 use Core45\Revolut\Exceptions\RevolutApiException;
+use Core45\Revolut\Models\RevolutRefund;
 use Core45\Revolut\RevolutPaymentMethod;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
@@ -63,42 +64,30 @@ final class ReconcileRevolutPaymentsCommand extends Command
      */
     private function reconcileRefunds(?string $uuid, RefundRevolutPayment $refundPayment): ?string
     {
-        $query = Order::query()->withTrashed()->whereNotNull('data->revolut_refunds');
+        $query = RevolutRefund::query()
+            ->whereIn('state', [RefundState::Requested, RefundState::Processing])
+            ->where('sandbox', (bool) config('revolut.sandbox'));
 
         if ($uuid !== null) {
-            $query->where('uuid', $uuid);
+            $query->whereIn('order_id', Order::query()->withTrashed()->where('uuid', $uuid)->select('id'));
         }
 
         $checked = 0;
         $completed = 0;
         $failed = 0;
 
-        foreach ($query->lazyById() as $order) {
-            $unfinished = $refundPayment->unfinished($order);
-
-            if ($unfinished === []) {
-                continue;
-            }
-
-            $checked += count($unfinished);
+        foreach ($query->lazyById() as $refund) {
+            $checked++;
 
             try {
-                $refundPayment->settle($order);
+                $refundPayment->settle($refund);
+
+                $completed += $refund->state === RefundState::Completed ? 1 : 0;
+                $failed += $refund->state === RefundState::Failed ? 1 : 0;
+                $this->line(sprintf('Order %s: refund of %s is %s.', $refund->orderNumber(), $refund->formattedAmount(), $refund->state->value));
             } catch (\Throwable $exception) {
                 report($exception);
-                $this->warnAbout($order, 'refund check failed', $exception);
-
-                continue;
-            }
-
-            $saved = $refundPayment->savedRefunds($order);
-
-            foreach ($unfinished as $refund) {
-                $state = ($saved[$refund->key] ?? $refund)->state;
-                $completed += $state === RefundState::Completed ? 1 : 0;
-                $failed += $state === RefundState::Failed ? 1 : 0;
-
-                $this->line(sprintf('Order %s: refund of %s is %s.', $order->uuid, $refund->formattedAmount(), $state->value));
+                $this->warnAbout($refund->orderNumber(), 'refund check failed', $exception);
             }
         }
 
@@ -148,7 +137,7 @@ final class ReconcileRevolutPaymentsCommand extends Command
                 } catch (\Throwable $exception) {
                     report($exception);
                     $orderFailed = true;
-                    $this->warnAbout($order, 'payment check failed', $exception);
+                    $this->warnAbout((string) $order->uuid, 'payment check failed', $exception);
                 }
             }
 
@@ -196,7 +185,7 @@ final class ReconcileRevolutPaymentsCommand extends Command
         $rejectionKey = $this->rejectionKey($order, $attemptId);
 
         try {
-            $result = !$repeatRejection && Cache::has($rejectionKey) && $this->isStillPaid($client->getOrder($attemptId))
+            $result = !$repeatRejection && Cache::has($rejectionKey) && $this->isStillPaid($client->getOrder($attemptId), $attemptId)
                 ? ConfirmationResult::Rejected
                 : $confirmPayment->handle($order, $attemptId);
         } catch (RevolutApiException $exception) {
@@ -213,7 +202,8 @@ final class ReconcileRevolutPaymentsCommand extends Command
             return ConfirmationResult::NotPaid;
         }
 
-        if ($result === ConfirmationResult::Rejected) {
+        // Also rejected: an answer about another order, which says nothing about this one.
+        if ($result === ConfirmationResult::Rejected && $this->isStillPaid($client->getOrder($attemptId), $attemptId)) {
             Cache::put($rejectionKey, true, now()->addDays(self::REJECTION_DAYS));
         }
 
@@ -242,20 +232,21 @@ final class ReconcileRevolutPaymentsCommand extends Command
         ]));
     }
 
-    private function isStillPaid(RevolutOrder $remote): bool
+    private function isStillPaid(RevolutOrder $remote, string $attemptId): bool
     {
-        return $remote->isPaid() && $remote->refundedAmount < (int) $remote->amount;
+        return $remote->id === $attemptId
+            && $remote->isPaid() && $remote->refundedAmount < (int) $remote->amount;
     }
 
     /**
      * A RevolutApiException message carries no secrets. Any other message may hold query
      * bindings, so it goes to the log through report() only.
      */
-    private function warnAbout(Order $order, string $what, \Throwable $exception): void
+    private function warnAbout(string $orderNumber, string $what, \Throwable $exception): void
     {
         $this->warn(sprintf(
             'Order %s: %s (%s)',
-            $order->uuid,
+            $orderNumber,
             $what,
             $exception instanceof RevolutApiException ? $exception->getMessage() : $exception::class.', see the log',
         ));

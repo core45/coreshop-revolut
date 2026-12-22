@@ -58,6 +58,7 @@ final class RevolutServiceProvider extends ServiceProvider
         $this->loadTranslationsFrom(__DIR__.'/../resources/lang', 'revolut');
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'revolut');
         $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
+        $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
 
         Order::updating(static function (Order $order): void {
             app(KeepRevolutOrderData::class)->handle($order);
