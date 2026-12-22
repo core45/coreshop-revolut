@@ -100,7 +100,7 @@ final class RevolutWebhookController extends Controller
         }
 
         if ($result === ConfirmationResult::NotPaid) {
-            Log::warning('Revolut webhook: order reported as completed, but the API does not show it as paid', $context);
+            Log::warning('Revolut webhook: order reported as completed, but the API shows no payment to confirm', $context);
         }
 
         return response()->noContent();

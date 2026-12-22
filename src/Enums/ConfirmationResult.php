@@ -21,7 +21,7 @@ enum ConfirmationResult
     /** The order was already paid by something else; this payment has to be refunded. */
     case SecondPayment;
 
-    /** Revolut does not report the attempt as paid. */
+    /** Revolut does not report the attempt as paid, or the payment was fully refunded. */
     case NotPaid;
 
     /** The attempt is unknown, or its payment does not match the order. */

@@ -202,11 +202,12 @@ final class ConfirmRevolutPayment
     }
 
     /**
-     * The result when this payment is already recorded or the order is paid by another one,
-     * or null when the payment is still to be confirmed.
+     * The result when this payment is already recorded, was fully refunded, or the order is
+     * paid by another one; null when the payment is still to be confirmed.
      *
      * A recorded payment counts even on an unpaid order: staff may set a refunded order back
-     * to unpaid, and its old payment must not pay it again.
+     * to unpaid, and its old payment must not pay it again. A fully refunded payment pays
+     * nothing, because the shop no longer holds the money.
      */
     private function recordedResult(Order $order, RevolutOrder $remote): ?ConfirmationResult
     {
@@ -220,6 +221,15 @@ final class ConfirmRevolutPayment
             }
 
             return ConfirmationResult::AlreadyPaid;
+        }
+
+        if ($remote->amount > 0 && $remote->refundedAmount >= $remote->amount) {
+            Log::warning('Revolut: the payment was fully refunded, not confirmed', [
+                ...$this->context($order, $remote),
+                'refunded_amount' => $remote->refundedAmount,
+            ]);
+
+            return ConfirmationResult::NotPaid;
         }
 
         if (!$order->paid) {
