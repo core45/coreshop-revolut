@@ -6,9 +6,11 @@ namespace Core45\Revolut;
 
 use Core45\Payments\Enums\PaymentMethodId;
 use Core45\Payments\PaymentMethodRegistry;
+use Core45\Revolut\Console\ReconcileRevolutPaymentsCommand;
 use Core45\Revolut\Console\RegisterRevolutWebhookCommand;
 use Core45\Revolut\Contracts\RevolutClient;
 use Core45\Revolut\Services\HttpRevolutClient;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\ServiceProvider;
 
 final class RevolutServiceProvider extends ServiceProvider
@@ -56,7 +58,19 @@ final class RevolutServiceProvider extends ServiceProvider
         $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
 
         if ($this->app->runningInConsole()) {
-            $this->commands([RegisterRevolutWebhookCommand::class]);
+            $this->commands([
+                ReconcileRevolutPaymentsCommand::class,
+                RegisterRevolutWebhookCommand::class,
+            ]);
         }
+
+        // Also while the method is switched off at checkout: money already paid must still
+        // reach its order. The lock expires after an hour, so a killed run cannot stop the
+        // checks for a whole day.
+        $this->callAfterResolving(Schedule::class, static function (Schedule $schedule): void {
+            if (filled(config('revolut.secret_key'))) {
+                $schedule->command('revolut:reconcile')->everyFifteenMinutes()->withoutOverlapping(60);
+            }
+        });
     }
 }
