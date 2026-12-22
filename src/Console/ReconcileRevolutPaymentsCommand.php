@@ -93,9 +93,7 @@ final class ReconcileRevolutPaymentsCommand extends Command
      */
     private function openAttemptIds(Order $order, RevolutPaymentMethod $paymentMethod): array
     {
-        $payment = ((array) $order->data)['revolut_payment'] ?? null;
-        $recordedId = is_array($payment) ? ($payment['order_id'] ?? null) : null;
-
+        $recordedId = ConfirmRevolutPayment::recordedOrderId($order);
         $open = array_filter($paymentMethod->attemptsFor($order), static fn (array $attempt): bool => !$attempt['closed']);
 
         return array_values(array_filter(
@@ -134,6 +132,18 @@ final class ReconcileRevolutPaymentsCommand extends Command
         }
 
         if (!$remote->isPaid()) {
+            return false;
+        }
+
+        // It can never pay the order any more, so it is closed here without a second request.
+        if ($remote->id === $attemptId && $remote->amount > 0 && $remote->refundedAmount >= $remote->amount) {
+            Log::warning('Revolut reconcile: the payment was fully refunded, attempt closed', [
+                'order' => $order->uuid,
+                'revolut_order_id' => $attemptId,
+                'refunded_amount' => $remote->refundedAmount,
+            ]);
+            $paymentMethod->closeAttempt($order, $attemptId);
+
             return false;
         }
 
