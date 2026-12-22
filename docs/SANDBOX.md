@@ -45,19 +45,13 @@ These are not the login details of a real Revolut account. Save them in your pas
 
 **You should see** the Revolut Business website of your test company. Open its Merchant dashboard at <https://sandbox-business.revolut.com/merchant> and bookmark it.
 
-### Step 3: Only if you signed up another way
+### Step 3: Only if you already have a sandbox account
 
-Skip this step if steps 1 and 2 worked.
+Skip this step if you did steps 1 and 2.
 
-You can also create a sandbox account directly at <https://sandbox-business.revolut.com/signup>. Three things are different from a normal sign-up:
+Revolut also has a [direct sign-up page](https://sandbox-business.revolut.com/signup) for the sandbox. **Use the API Console instead.** The keys come only from there, and we could not confirm that a directly created account appears in it.
 
-| The form asks for | What to do |
-|---|---|
-| **Legal business type** | If you are not sure, choose **Public Limited Company** |
-| Confirmation of your email | Click **Skip email verification**, top right |
-| A code from an SMS | Click **Autofill code**, above the field |
-
-The sandbox never sends emails or SMS messages, so do not wait for one. Approval is automatic. The keys still come from the API Console.
+If you signed up directly before, open the [API Console](https://developer.revolut.com/console) and look in the account switcher, top right. If your Sandbox account is there, go to step 4. If it is not, do steps 1 and 2. They give you a new sandbox account with a key. Use only that one from now on.
 
 ### Step 4: Copy the two keys
 
@@ -343,7 +337,7 @@ If the number is refused, somebody has already used it. Try another one.
 5. In the admin panel, check that the order is **not** paid.
 6. Go back to the payment page if you are not there, click the button again and pay with `4929420573595709`.
 
-**Expected:** the first try fails and the second succeeds. The order is paid **once**.
+**Expected:** the first try fails and the second succeeds. The order is paid **once**. If the decline brings you back to the shop, the payment page says "The payment was not completed. You can try again."
 
 <!-- VERIFY: where the decline message appears -->
 
@@ -352,7 +346,7 @@ If the number is refused, somebody has already used it. Try another one.
 1. Place a new order and click the Revolut Pay button.
 2. Close the Revolut window, or use its cancel or back button. Do not pay.
 
-   **Expected:** you are back on the payment page of the shop, and you can try again. In the admin panel the order is not paid and its status is **Pending**.
+   **Expected:** you are back on the payment page of the shop, and the button is still there. If Revolut sent you back, the page also says "You cancelled the payment. You can try again." In the admin panel the order is not paid and its status is **Pending**.
 
 3. Click the button again and pay with `4929420573595709`.
 
@@ -406,7 +400,7 @@ A customer could open the payment page twice and pay twice. The shop must preven
 3. In the **first** tab, click the button and pay with `4929420573595709`.
 4. In the **second** tab, click the button without reloading the page.
 
-**Expected:** the second tab offers no second payment and takes you to the order confirmation page. The Merchant dashboard has exactly **one** completed payment for this order.
+**Expected:** the second tab offers no second payment and takes you to the order confirmation page. If Revolut is still working on the first payment, the second tab says "We are confirming your payment. Please do not pay again." Wait a few seconds and click again. The Merchant dashboard has exactly **one** completed payment for this order.
 
 ### Test 9: Refunds
 
@@ -423,7 +417,7 @@ Use a paid order in the shop's **main currency** with a total above 10,00.
 
 **Then the rest:**
 
-5. Click **Refund payment** again.
+5. Reload the page. Click **Refund payment** again.
 6. Leave the filled-in amount as it is. It is the full total, but the shop refunds only what is left.
 7. Confirm.
 
@@ -437,17 +431,17 @@ Use a paid order in the shop's **main currency** with a total above 10,00.
    php artisan revolut:reconcile
    ```
 
-   The last line looks like this. Your numbers may differ:
+   The last line is about payments. No payment is open, so its numbers are usually zero:
 
    ```text
    Checked 0, confirmed 0, failed 0.
    ```
 
-   <!-- VERIFY: summary line when only refunds were checked -->
+   If a refund was still open, lines about refunds come before it.
 
-9. Reload the order, open the **Payment** tab and look at **Additional Data**.
+9. Reload the order, and open the payment in the Merchant dashboard.
 
-**Expected:** two entries under `revolut_refunds`, both with `"state": "completed"`. If they show `processing`, wait and repeat point 8. After the full refund, the **Refund payment** button is gone.
+**Expected:** the dashboard shows two finished refunds. On the order, the **Refund payment** button is gone. If a refund is not finished, wait and repeat point 8. Revolut can need up to 2 days.
 
 Now change the order status by hand, as described in [Change the order status](../README.md#change-the-order-status).
 
@@ -483,7 +477,7 @@ Do this test last, because it stops the tunnel.
 
 5. Open the admin panel at `http://127.0.0.1:8000/admin`. Log in again if asked.
 
-   **Expected:** the order is **not** paid.
+   **Expected:** the order is **not** paid. If you cannot log in at this address, continue. The next point shows the same thing.
 
 6. In the third terminal window, run this with your UUID:
 
@@ -492,12 +486,13 @@ Do this test last, because it stops the tunnel.
    ```
 
    ```text
+   Order ORDER-UUID confirmed (REVOLUT-ORDER-ID).
    Checked 1, confirmed 1, failed 0.
    ```
 
-   <!-- VERIFY: output of revolut:reconcile for one order -->
+   The order was unpaid until now, and the command confirmed it.
 
-7. Reload the order.
+7. Reload the order, if you could log in.
 
 **Expected:** the order is paid. If the command shows `Checked 0`, the order was probably paid already, for example because the scheduler runs on your computer.
 
@@ -540,13 +535,11 @@ If files are listed:
    php artisan test --compact tests/Feature/Payments --filter=Revolut
    ```
 
-**A pass** ends with a line that contains only `passed`, for example:
+**A pass** ends with a line that contains only `passed`. The numbers change over time:
 
 ```text
-  Tests:    90 passed (400 assertions)
+  Tests:    358 passed (1525 assertions)
 ```
-
-<!-- VERIFY: number of Revolut tests and assertions -->
 
 If the line contains `failed`, send the full output to your developer.
 
@@ -564,7 +557,7 @@ These tests need no Revolut account, no keys and no internet. They use invented 
 
 ### Close open sandbox payments
 
-Do this before you change to production keys. It stops the shop from asking the production system about sandbox payments.
+Do this before you change to production keys. Production keys cannot see sandbox payments, so anything still open would stay unfinished.
 
 1. Wait 30 minutes after your last test. Unfinished payments expire at Revolut in that time.
 2. Run:
@@ -573,7 +566,7 @@ Do this before you change to production keys. It stops the shop from asking the 
    php artisan revolut:reconcile
    ```
 
-**Expected:** the last line ends with `failed 0.`
+**Expected:** the last line ends with `failed 0.` If a refund is still open, wait and run the command again.
 
 ### Switch the method off
 
