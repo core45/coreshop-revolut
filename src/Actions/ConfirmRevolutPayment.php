@@ -88,7 +88,7 @@ final class ConfirmRevolutPayment
     }
 
     /**
-     * @param  array{token: string, amount: int, currency: string, created_at: string, closed: bool}  $attempt
+     * @param  array{token: string, amount: int, currency: string, created_at: string, closed: bool, sandbox: bool}  $attempt
      */
     private function confirm(Order $order, RevolutOrder $remote, array $attempt): ConfirmationResult
     {
@@ -155,7 +155,7 @@ final class ConfirmRevolutPayment
     /**
      * The first check the payment fails, or null when it pays the order.
      *
-     * @param  array{token: string, amount: int, currency: string, created_at: string, closed: bool}  $attempt
+     * @param  array{token: string, amount: int, currency: string, created_at: string, closed: bool, sandbox: bool}  $attempt
      */
     private function failedCheck(Order $order, RevolutOrder $remote, array $attempt): ?string
     {
@@ -186,7 +186,7 @@ final class ConfirmRevolutPayment
     /**
      * The customer has paid and the order is not marked paid, so a person has to act.
      *
-     * @param  array{token: string, amount: int, currency: string, created_at: string, closed: bool}  $attempt
+     * @param  array{token: string, amount: int, currency: string, created_at: string, closed: bool, sandbox: bool}  $attempt
      */
     private function reject(Order $order, RevolutOrder $remote, array $attempt, string $failedCheck): ConfirmationResult
     {

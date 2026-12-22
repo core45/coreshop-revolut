@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Core45\Revolut;
 
+use App\Models\Order;
 use Core45\Payments\Enums\PaymentMethodId;
 use Core45\Payments\PaymentMethodRegistry;
 use Core45\Revolut\Console\ReconcileRevolutPaymentsCommand;
 use Core45\Revolut\Console\RegisterRevolutWebhookCommand;
 use Core45\Revolut\Contracts\RevolutClient;
+use Core45\Revolut\Listeners\KeepRevolutOrderData;
 use Core45\Revolut\Services\HttpRevolutClient;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\ServiceProvider;
@@ -56,6 +58,10 @@ final class RevolutServiceProvider extends ServiceProvider
         $this->loadTranslationsFrom(__DIR__.'/../resources/lang', 'revolut');
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'revolut');
         $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
+
+        Order::updating(static function (Order $order): void {
+            app(KeepRevolutOrderData::class)->handle($order);
+        });
 
         if ($this->app->runningInConsole()) {
             $this->commands([

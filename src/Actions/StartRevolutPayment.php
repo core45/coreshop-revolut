@@ -84,6 +84,12 @@ final class StartRevolutPayment
         $reusable = null;
 
         foreach (array_reverse($this->paymentMethod->attemptsFor($order), true) as $revolutOrderId => $attempt) {
+            if ($attempt['sandbox'] !== (bool) config('revolut.sandbox')) {
+                $this->skipOtherEnvironment($order, $revolutOrderId);
+
+                continue;
+            }
+
             $remote = $attempt['closed'] ? null : $this->read($order, $revolutOrderId);
 
             if (!$remote instanceof RevolutOrder) {
@@ -137,9 +143,19 @@ final class StartRevolutPayment
     }
 
     /**
-     * Null when Revolut does not know the order, for example an attempt made with sandbox
-     * keys after the switch to production. It cannot be paid any more and is closed, unless
-     * it is the recorded payment: that one was made, whatever the current keys can see.
+     * The current keys cannot see an attempt made in the other environment, so it is neither
+     * asked about nor closed. If it is the recorded payment, the order is paid all the same.
+     */
+    private function skipOtherEnvironment(Order $order, string $revolutOrderId): void
+    {
+        if ($this->isRecorded($order, $revolutOrderId)) {
+            throw new PaymentAlreadyRecordedException;
+        }
+    }
+
+    /**
+     * Null when Revolut does not know the order. It cannot be paid any more and is closed,
+     * unless it is the recorded payment: that one was made, whatever Revolut answers now.
      */
     private function read(Order $order, string $revolutOrderId): ?RevolutOrder
     {

@@ -159,15 +159,17 @@ final class ReconcileRevolutPaymentsCommand extends Command
     }
 
     /**
-     * Without the attempt that is recorded as the order's payment: staff may have set the
-     * order back to unpaid after a refund.
+     * Without attempts made in the other environment, which the current keys cannot see, and
+     * without the one recorded as the order's payment: staff may have set the order back to
+     * unpaid after a refund.
      *
      * @return list<string>
      */
     private function openAttemptIds(Order $order, RevolutPaymentMethod $paymentMethod): array
     {
         $recordedId = ConfirmRevolutPayment::recordedOrderId($order);
-        $open = array_filter($paymentMethod->attemptsFor($order), static fn (array $attempt): bool => !$attempt['closed']);
+        $open = array_filter($paymentMethod->attemptsFor($order), static fn (array $attempt): bool => !$attempt['closed']
+            && $attempt['sandbox'] === (bool) config('revolut.sandbox'));
 
         return array_values(array_filter(
             array_map(strval(...), array_keys($open)),

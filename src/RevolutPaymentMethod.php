@@ -135,7 +135,7 @@ final class RevolutPaymentMethod extends AbstractPaymentMethod implements Proces
      *
      * Sorted by `created_at`, because MySQL does not keep the key order of a JSON column.
      *
-     * @return array<string, array{token: string, amount: int, currency: string, created_at: string, closed: bool}>
+     * @return array<string, array{token: string, amount: int, currency: string, created_at: string, closed: bool, sandbox: bool}>
      */
     public function attemptsFor(Order $order): array
     {
@@ -157,6 +157,7 @@ final class RevolutPaymentMethod extends AbstractPaymentMethod implements Proces
                 'currency' => strtoupper($currency),
                 'created_at' => is_string($createdAt) ? $createdAt : '',
                 'closed' => ($attempt['closed'] ?? false) === true,
+                'sandbox' => is_bool($attempt['sandbox'] ?? null) ? $attempt['sandbox'] : (bool) config('revolut.sandbox'),
             ];
         }
 
@@ -184,6 +185,7 @@ final class RevolutPaymentMethod extends AbstractPaymentMethod implements Proces
             'currency' => strtoupper($currency),
             'created_at' => (string) now()->toJSON(),
             'closed' => false,
+            'sandbox' => (bool) config('revolut.sandbox'),
         ];
 
         $this->updateAttempts($order, static function (Order $locked, array $attempts) use ($remote, $attempt): array {
