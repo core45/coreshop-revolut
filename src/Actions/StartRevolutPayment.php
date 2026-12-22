@@ -21,13 +21,13 @@ use Illuminate\Support\Facades\Cache;
  * Finds or creates the one Revolut order a shop order can be paid with. Two tabs or a
  * double click get the same one, so the customer cannot pay twice.
  */
-final class StartRevolutPayment
+final readonly class StartRevolutPayment
 {
     private const int LOCK_WAIT_SECONDS = 10;
 
     public function __construct(
-        private readonly RevolutClient $client,
-        private readonly RevolutPaymentMethod $paymentMethod,
+        private RevolutClient $client,
+        private RevolutPaymentMethod $paymentMethod,
     ) {}
 
     /**

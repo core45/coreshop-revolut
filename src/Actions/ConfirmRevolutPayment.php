@@ -29,15 +29,15 @@ use Illuminate\Support\Facades\Log;
  * An attempt that can never pay the order any more (cancelled, failed or fully refunded at
  * Revolut) is closed on the way.
  */
-final class ConfirmRevolutPayment
+final readonly class ConfirmRevolutPayment
 {
     /** How long a payment for an already paid order is not reported again. */
     private const int REPORTED_DAYS = 30;
 
     public function __construct(
-        private readonly RevolutClient $client,
-        private readonly RevolutPaymentMethod $paymentMethod,
-        private readonly MarkOrderAsPaid $markOrderAsPaid,
+        private RevolutClient $client,
+        private RevolutPaymentMethod $paymentMethod,
+        private MarkOrderAsPaid $markOrderAsPaid,
     ) {}
 
     /**

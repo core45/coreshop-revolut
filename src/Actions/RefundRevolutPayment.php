@@ -29,7 +29,7 @@ use Illuminate\Support\Str;
  * also its order reference there. While its result is unknown, nothing new is sent. Exception
  * messages are shown to staff as they are.
  */
-final class RefundRevolutPayment
+final readonly class RefundRevolutPayment
 {
     /**
      * A refund with an unknown result is sent again, with its original key, only while it is
@@ -50,7 +50,7 @@ final class RefundRevolutPayment
      */
     private const int FINAL_HOURS = 96;
 
-    public function __construct(private readonly RevolutClient $client) {}
+    public function __construct(private RevolutClient $client) {}
 
     /**
      * Whether $order has something to refund. Sends no request.
