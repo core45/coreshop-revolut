@@ -1,0 +1,646 @@
+# Create a Revolut sandbox and test your shop
+
+**The money in the sandbox is not real, and real cards do not work there.** The sandbox is a separate copy of Revolut, made for testing. Nothing you do in it can cost you or a customer anything.
+
+This guide is for someone who has never used a payment sandbox. You need no approved Revolut business account.
+
+**You need:**
+
+- an email address and a phone number;
+- a **test copy** of your shop, on your own computer or on a test server;
+- the package installed in that copy. See [Install](../README.md#install) in the README.
+
+> **Do not use your live shop.** In sandbox mode anyone can "pay" with a public test card, and the shop treats the order as paid.
+
+## Contents
+
+- [Part A: Create the sandbox](#part-a-create-the-sandbox)
+- [Part B: Connect the shop](#part-b-connect-the-shop)
+- [Part C: Run the tests](#part-c-run-the-tests)
+- [Part D: Automated tests](#part-d-automated-tests)
+- [Part E: Finish](#part-e-finish)
+
+## Part A: Create the sandbox
+
+### Step 1: Create the account
+
+1. Open the [API Console](https://developer.revolut.com/console).
+2. Create an account with your email address.
+3. When asked which environment you want, choose **Sandbox**.
+
+**You should see** the home screen of the API Console with a Sandbox banner. The account switcher in the top right corner shows the Sandbox account.
+
+Revolut has now created a test company and a test key for you.
+
+### Step 2: Open the test bank
+
+The sandbox has its own Revolut Business website. You will look up test payments there.
+
+1. On the home screen of the API Console, find the **Resources** widget.
+2. Click **Revolut Business sandbox**. A pop-up shows an email and a password.
+3. Copy both.
+4. Click **Open sandbox** and log in with them.
+
+These are not the login details of a real Revolut account. Save them in your password manager, and name them "Revolut sandbox".
+
+**You should see** the Revolut Business website of your test company. Open its Merchant dashboard at <https://sandbox-business.revolut.com/merchant> and bookmark it.
+
+### Step 3: Only if you signed up another way
+
+Skip this step if steps 1 and 2 worked.
+
+You can also create a sandbox account directly at <https://sandbox-business.revolut.com/signup>. Three things are different from a normal sign-up:
+
+| The form asks for | What to do |
+|---|---|
+| **Legal business type** | If you are not sure, choose **Public Limited Company** |
+| Confirmation of your email | Click **Skip email verification**, top right |
+| A code from an SMS | Click **Autofill code**, above the field |
+
+The sandbox never sends emails or SMS messages, so do not wait for one. Approval is automatic. The keys still come from the API Console.
+
+### Step 4: Copy the two keys
+
+1. Go back to the [API Console](https://developer.revolut.com/console).
+2. Check that the Sandbox banner is visible.
+3. Copy the API key that was created for you. This is your **secret key**.
+4. Copy the **Merchant public key**. Look for the words **Public key** or **SDK key**.
+
+<!-- VERIFY: exact API Console labels for the pre-created sandbox key and the Merchant public key -->
+
+**You should have** two values. You will put them in the shop in the next step.
+
+## Part B: Connect the shop
+
+Run all commands in the folder of your test shop.
+
+### Step 5: Fill in the settings
+
+1. Make a copy of your settings, so that you can go back later:
+
+   ```bash
+   cp -n .env .env.backup
+   ```
+
+   This prints nothing. It does not overwrite an older copy.
+
+2. Open `.env` and add this block. If the names are already there, change their values instead.
+
+   ```dotenv
+   # Revolut Pay, sandbox
+   REVOLUT_ENABLED=false
+   REVOLUT_SANDBOX=true
+   REVOLUT_SECRET_KEY=your-sandbox-secret-key
+   REVOLUT_PUBLIC_KEY=your-sandbox-public-key
+   REVOLUT_WEBHOOK_SECRET=
+   ```
+
+Leave the last line empty. You get this value in step 7.
+
+### Step 6: Give the shop a public address
+
+Revolut must be able to send messages to your shop. It cannot reach an address that exists only on your computer, such as `https://myshop.test`. It also refuses `localhost` and plain IP addresses.
+
+**Your test shop is already on the internet, with `https`?** Put its address in `APP_URL` and go to [step 7](#step-7-register-the-webhook).
+
+**Your test shop is on your own computer?** Use a tunnel. A tunnel gives your computer a temporary public address. This example uses Cloudflare's free tunnel, which needs no account.
+
+> While the tunnel runs, anyone who knows the address can open your test shop, including its admin login. Use test data only, and stop the tunnel when you finish.
+
+1. Install the tunnel program. On a Mac with Homebrew:
+
+   ```bash
+   brew install cloudflared
+   ```
+
+   For other systems, see [Cloudflare's downloads](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/).
+
+2. Open a terminal in the shop folder and start the shop. Leave this window open.
+
+   ```bash
+   php artisan serve --port=8000
+   ```
+
+   ```text
+      INFO  Server running on [http://127.0.0.1:8000].
+   ```
+
+   Do this even if you normally use Herd, Valet or Docker. The tunnel needs an address that accepts any host name.
+
+3. Open a **second** terminal and start the tunnel. Leave this window open too.
+
+   ```bash
+   cloudflared tunnel --url http://127.0.0.1:8000
+   ```
+
+   After a few seconds it prints your public address:
+
+   ```text
+   INF +--------------------------------------------------------------------------------------------+
+   INF |  Your quick Tunnel has been created! Visit it at (it may take some time to be reachable):  |
+   INF |  https://random-words-here.trycloudflare.com                                               |
+   INF +--------------------------------------------------------------------------------------------+
+   ```
+
+4. Copy that address into `.env`. Change these two existing lines:
+
+   ```dotenv
+   APP_URL=https://random-words-here.trycloudflare.com
+   TRUSTED_PROXIES=127.0.0.1
+   ```
+
+   `APP_URL` gives Revolut the address for its messages. `TRUSTED_PROXIES` tells the shop that visitors arrive through the tunnel over `https`. Without it, the return links may start with `http://`.
+
+5. Open a **third** terminal, for all other commands, and load the settings:
+
+   ```bash
+   php artisan config:clear
+   ```
+
+   ```text
+      INFO  Configuration cache cleared successfully.
+   ```
+
+6. Open the `https://...trycloudflare.com` address in your browser.
+
+<!-- VERIFY: full tunnel route with php artisan serve, APP_URL and TRUSTED_PROXIES, including https return links -->
+
+**You should see** your shop. From now on, **always use this address**, not the old local one.
+
+| Problem | Fix |
+|---|---|
+| The page has no styling | Stop `npm run dev` if it is running. Run `npm run build` once |
+| An error page from Cloudflare | Check that `php artisan serve` is still running in the first window |
+| "Site not found" right after the start | Wait a minute and reload |
+
+**The address changes every time you start the tunnel.** After a restart, repeat points 4 and 5 and then step 7.
+
+### Step 7: Register the webhook
+
+A webhook is the message that Revolut sends when an order is paid.
+
+1. Register it:
+
+   ```bash
+   php artisan revolut:webhook
+   ```
+
+   ```text
+   Webhook registered for https://random-words-here.trycloudflare.com/payment/revolut/webhook
+   Add this line to your .env file:
+   REVOLUT_WEBHOOK_SECRET=wsk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+   ```
+
+   If you see an error instead, see [Commands that fail](../README.md#commands-that-fail).
+
+2. Copy the whole last line over the empty `REVOLUT_WEBHOOK_SECRET=` line in `.env`.
+3. In `.env`, switch the method on:
+
+   ```dotenv
+   REVOLUT_ENABLED=true
+   ```
+
+4. Load the settings again:
+
+   ```bash
+   php artisan config:clear
+   ```
+
+5. Check that the shop answers. Use your own address:
+
+   ```bash
+   curl -s -o /dev/null -w "%{http_code}\n" -X POST https://random-words-here.trycloudflare.com/payment/revolut/webhook
+   ```
+
+   ```text
+   400
+   ```
+
+   `400` is correct. The shop received your test message and refused it, because it did not come from Revolut.
+
+### Step 8: Checkpoint
+
+1. Check that all three keys are loaded:
+
+   ```bash
+   php artisan tinker --execute 'var_dump(Core45\Revolut\RevolutServiceProvider::isConfigured());'
+   ```
+
+   ```text
+   bool(true)
+   ```
+
+2. Open the shop at its public address, put a product in the cart and go to checkout.
+
+   **You should see** Revolut Pay in the list of payment methods. If not, see [Revolut Pay is missing at checkout](../README.md#checkout-and-payment-page).
+
+3. Choose Revolut Pay and place the order.
+
+   **You should see** a page with the amount and a Revolut Pay button. If the button is missing, see [there is no button](../README.md#checkout-and-payment-page).
+
+Leave this page open. You will use this order in test 1.
+
+## Part C: Run the tests
+
+### Before you begin
+
+**Where to look after each test:**
+
+| Place | Address | What to look at |
+|---|---|---|
+| Your shop | The public address | What the customer sees |
+| Admin panel | The public address with `/admin`, then **Orders** | The **Paid** and **Status** columns |
+| Sandbox Merchant dashboard | <https://sandbox-business.revolut.com/merchant> | The payment and its amount |
+| First terminal window | The one with `php artisan serve` | Each request to the shop, including `/payment/revolut/webhook` |
+
+**Test cards.** Use any three-digit CVV and any future date.
+
+| Card number | Result |
+|---|---|
+| `4929420573595709` | Visa, success |
+| `5281438801804148` | Mastercard, success |
+| `4929573638125985` | Declined: not enough money |
+| `4532336743874205` | Declined: expired card |
+
+**Tips:**
+
+- Use your own email address in test orders. The shop sends its normal order emails to it.
+- Write down the number of every test order. You need the list in [Part E](#part-e-finish).
+- For success tests, avoid order totals from 10.01 to 10.05. Some of them trigger a planned decline.
+- "Paid status" below means **Processing** for an order with goods to ship, and **Completed** for digital goods only.
+
+### Overview
+
+Do the tests in this order. The steps for each one are below the table. The last test stops your tunnel.
+
+| # | Test | The customer sees | Admin panel | Sandbox Merchant dashboard |
+|---|---|---|---|---|
+| 1 | [First successful payment](#test-1-first-successful-payment) | Order confirmation page | Paid: green tick. Paid status | One completed payment, same amount |
+| 2 | [Create a test customer](#test-2-create-a-test-customer) | Order confirmation page | Paid: green tick. Paid status | One completed payment |
+| 3 | [Pay from a Revolut account](#test-3-pay-from-a-revolut-account) | Order confirmation page | Paid: green tick. Paid status | One completed payment |
+| 4 | [Declined card, then retry](#test-4-declined-card-then-retry) | An error, then the order confirmation page | Not paid after the decline. Paid once after the retry | One completed payment. The declined try may be listed too |
+| 5 | [Customer cancels](#test-5-the-customer-cancels) | The payment page again, with a message | Not paid, status Pending. Paid after the retry | One completed payment after the retry |
+| 6 | [Declined account payment](#test-6-declined-account-payment) | An error, and the chance to pay again | Not paid, status Pending | No completed payment |
+| 7 | [Message without a return](#test-7-the-message-arrives-but-the-customer-does-not-return) | Nothing, the tab is closed | Paid: green tick. Paid status | One completed payment |
+| 8 | [Two tabs](#test-8-two-tabs) | First tab: order confirmation page. Second tab: no second payment | Paid once | **One** completed payment, not two |
+| 9 | [Refunds](#test-9-refunds) | Nothing | Refund messages. The order status does not change | The refunds, with the full amount returned |
+| 10 | [Every currency](#test-10-every-shop-currency) | Order confirmation page, correct currency | Paid: green tick, for each order | One completed payment in each currency |
+| 11 | [Missed message](#test-11-the-message-is-missed) | The return page does not load | Not paid, then paid after the command | One completed payment |
+
+<!-- VERIFY: wording of states in the sandbox Merchant dashboard for payments and refunds -->
+
+### Test 1: First successful payment
+
+1. On the payment page, click the Revolut Pay button.
+2. Choose **Checkout as a guest**.
+3. Enter card `4929420573595709`, CVV `123` and a future date.
+4. Enter an invented first name and last name, and an email address.
+5. Confirm the payment.
+
+**Expected:** the shop shows the order confirmation page. The order is paid. In the first terminal window you see a request to `/payment/revolut/webhook`.
+
+If the order stays unpaid, stop here and see [Confirmation of payments](../README.md#confirmation-of-payments). The other tests need this one to work.
+
+Repeat the test with the Mastercard number if you like.
+
+### Test 2: Create a test customer
+
+This creates a pretend Revolut customer. You need it for tests 3 and 6.
+
+1. Place a new order and click the Revolut Pay button.
+2. Choose **Checkout as a guest**.
+3. Enter card `4929420573595709`, any CVV and a future date.
+4. Enter an invented first name, last name and email address.
+5. Switch on the option to save the card.
+6. Click the button that starts with **Save card and pay**.
+7. Enter an invented phone number that nobody has used before. **Write it down.**
+8. Click **Send verification code**. No SMS arrives.
+9. Click the **Fill with** button, top right. It enters the code for you.
+10. Finish the payment.
+
+**Expected:** the order is paid, and you have a phone number that works as a test Revolut account.
+
+If the number is refused, somebody has already used it. Try another one.
+
+### Test 3: Pay from a Revolut account
+
+1. Place a new order and click the Revolut Pay button.
+2. Enter the phone number from test 2 and click **Continue**.
+3. Enter the passcode `124455`.
+4. Click **Autofill code**.
+5. Under **Pay with**, check that **Revolut account** is selected.
+6. Click the **Pay** button.
+7. If you see a request to approve, click **Approve**.
+
+**Expected:** the order is paid. There is no test version of the Revolut phone app, so everything happens in the browser.
+
+### Test 4: Declined card, then retry
+
+1. Place a new order and click the Revolut Pay button.
+2. Choose **Checkout as a guest**.
+3. Pay with card `4929573638125985`. It has no money.
+4. Look at the message. It appears either in the Revolut window or on the payment page of the shop.
+5. In the admin panel, check that the order is **not** paid.
+6. Go back to the payment page if you are not there, click the button again and pay with `4929420573595709`.
+
+**Expected:** the first try fails and the second succeeds. The order is paid **once**.
+
+<!-- VERIFY: where the decline message appears -->
+
+### Test 5: The customer cancels
+
+1. Place a new order and click the Revolut Pay button.
+2. Close the Revolut window, or use its cancel or back button. Do not pay.
+
+   **Expected:** you are back on the payment page of the shop, and you can try again. In the admin panel the order is not paid and its status is **Pending**.
+
+3. Click the button again and pay with `4929420573595709`.
+
+**Expected:** the order is paid.
+
+If you closed the whole tab, open the payment page again. Its address is your shop address followed by `/payment/revolut/pay/` and the UUID of the order. The UUID is in the order list of the admin panel.
+
+### Test 6: Declined account payment
+
+Revolut declines account payments with certain amounts on purpose. **Revolut documents these amounts for GBP only.** In other currencies the payment may simply succeed. That is not a fault of your shop.
+
+| Order total | Revolut declines it because of |
+|---|---|
+| 10.01 | No reason given |
+| 10.02 | Not enough money |
+| 10.03 | Suspected fraud |
+| 10.04 | Withdrawal limit reached |
+| 10.05 | Refused by the bank |
+
+<!-- VERIFY: what these amounts do in PLN and EUR -->
+
+1. In the admin panel, set the price of a test product so that the **whole order**, with delivery, costs exactly 10.02. A digital product without delivery is easiest.
+2. Order it and click the Revolut Pay button.
+3. Sign in with the phone number from test 2, as in test 3.
+4. Pay with **Revolut account**, not with a card.
+
+**Expected in GBP:** the payment is refused. The order is not paid, and the customer can try again.
+
+If your shop does not use GBP, do the test in your currency and note what happened. Test 4 already proves that the shop handles a refusal.
+
+### Test 7: The message arrives, but the customer does not return
+
+Many customers close the browser right after paying. The order must become paid anyway.
+
+1. Place a new order and click the Revolut Pay button.
+2. Pay with `4929420573595709`. **Close the browser tab as soon as you confirm the payment,** before the shop appears.
+3. Wait a minute.
+4. Look at the first terminal window. You should see a request to `/payment/revolut/webhook`.
+5. Open the order in the admin panel.
+
+**Expected:** the order is paid, although nobody returned to the shop.
+
+If you closed the tab too early, there is no payment in the Merchant dashboard. Repeat the test. If the shop appeared before you closed the tab, repeat it too.
+
+### Test 8: Two tabs
+
+A customer could open the payment page twice and pay twice. The shop must prevent this.
+
+1. Place a new order. Copy the address of the payment page.
+2. Open the same address in a second tab. You see the same page twice.
+3. In the **first** tab, click the button and pay with `4929420573595709`.
+4. In the **second** tab, click the button without reloading the page.
+
+**Expected:** the second tab offers no second payment and takes you to the order confirmation page. The Merchant dashboard has exactly **one** completed payment for this order.
+
+### Test 9: Refunds
+
+Use a paid order in the shop's **main currency** with a total above 10,00.
+
+**First, a partial refund:**
+
+1. In the admin panel, open the order with **View**.
+2. Click **Refund payment**.
+3. Enter `500`. The amount is in the smallest unit, so this means 5,00.
+4. Confirm.
+
+**Expected:** the message **Refund submitted to the payment gateway.** The Merchant dashboard shows a refund of 5,00. The order status has not changed.
+
+**Then the rest:**
+
+5. Click **Refund payment** again.
+6. Leave the filled-in amount as it is. It is the full total, but the shop refunds only what is left.
+7. Confirm.
+
+**Expected:** the same message. Together, the two refunds equal the amount paid, not more.
+
+**Check that both are finished:**
+
+8. Run the check that normally runs every 15 minutes:
+
+   ```bash
+   php artisan revolut:reconcile
+   ```
+
+   The last line looks like this. Your numbers may differ:
+
+   ```text
+   Checked 0, confirmed 0, failed 0.
+   ```
+
+   <!-- VERIFY: summary line when only refunds were checked -->
+
+9. Reload the order, open the **Payment** tab and look at **Additional Data**.
+
+**Expected:** two entries under `revolut_refunds`, both with `"state": "completed"`. If they show `processing`, wait and repeat point 8. After the full refund, the **Refund payment** button is gone.
+
+Now change the order status by hand, as described in [Change the order status](../README.md#change-the-order-status).
+
+### Test 10: Every shop currency
+
+Skip this test if your shop has one currency.
+
+For each active currency:
+
+1. Switch the shop to that currency.
+2. Place an order and pay with `4929420573595709`.
+3. Compare the amount and currency on the payment page, in the Revolut window and in the Merchant dashboard. They must be the same.
+
+**Expected:** every order is paid.
+
+Then refund one order in a **foreign** currency:
+
+1. Try a partial amount. **Expected:** the shop refuses. Partial refunds work only in the main currency.
+2. Leave the filled-in amount and confirm. **Expected:** the full amount goes back in the foreign currency.
+
+### Test 11: The message is missed
+
+Sometimes a message is lost, for example when the server is down. The shop must find the payment later.
+
+Do this test last, because it stops the tunnel.
+
+1. Place a new order. Write down its UUID. It is the last part of the payment page address.
+2. Click the Revolut Pay button and fill in card `4929420573595709`, but **do not confirm yet**.
+3. In the **second** terminal window, press `Ctrl+C`. The tunnel stops, so Revolut can no longer reach your shop.
+4. Confirm the payment.
+
+   **Expected:** Revolut accepts the payment. The return page does not load, because the tunnel is off.
+
+5. Open the admin panel at `http://127.0.0.1:8000/admin`. Log in again if asked.
+
+   **Expected:** the order is **not** paid.
+
+6. In the third terminal window, run this with your UUID:
+
+   ```bash
+   php artisan revolut:reconcile ORDER-UUID
+   ```
+
+   ```text
+   Checked 1, confirmed 1, failed 0.
+   ```
+
+   <!-- VERIFY: output of revolut:reconcile for one order -->
+
+7. Reload the order.
+
+**Expected:** the order is paid. If the command shows `Checked 0`, the order was probably paid already, for example because the scheduler runs on your computer.
+
+To continue testing afterwards, start the tunnel again. It has a new address, so repeat points 3 to 6 of [step 6](#step-6-give-the-shop-a-public-address), and then [step 7](#step-7-register-the-webhook).
+
+## Part D: Automated tests
+
+The package itself contains no tests. Some shops have their own tests for it. Check:
+
+```bash
+ls tests/Feature/Payments/Revolut*Test.php
+```
+
+**"No such file" or "no matches found"?** Your shop has none. Go to [Part E](#part-e-finish).
+
+If files are listed:
+
+1. Check that the tests use a temporary database, and not your real one:
+
+   ```bash
+   grep -E 'DB_(CONNECTION|DATABASE)' phpunit.xml
+   ```
+
+   ```text
+           <env name="DB_CONNECTION" value="sqlite"/>
+           <env name="DB_DATABASE" value=":memory:"/>
+   ```
+
+   **If you do not see `:memory:`, stop and ask your developer.** Tests can delete everything in the database they use.
+
+2. Clear the config cache. Do not skip this: with a cached config the tests ignore the file you just checked.
+
+   ```bash
+   php artisan config:clear
+   ```
+
+3. Run the tests:
+
+   ```bash
+   php artisan test --compact tests/Feature/Payments --filter=Revolut
+   ```
+
+**A pass** ends with a line that contains only `passed`, for example:
+
+```text
+  Tests:    90 passed (400 assertions)
+```
+
+<!-- VERIFY: number of Revolut tests and assertions -->
+
+If the line contains `failed`, send the full output to your developer.
+
+These tests need no Revolut account, no keys and no internet. They use invented answers from Revolut. They do not replace the tests in Part C.
+
+## Part E: Finish
+
+### Clean up the test orders
+
+1. In the admin panel, open **Orders** and search for the email address you used in the tests.
+2. Compare the result with your list of test orders. **Work on one order at a time.** Never use a bulk delete.
+3. For each order, click **Edit**. In **Order History**, click **Update Status** and choose **Cancelled**. Leave the option to notify the customer off.
+4. Check the stock of the products you used. Paid test orders reduced it. Correct it by hand if this copy of the shop matters to you.
+5. Set the price of the test product from test 6 back.
+
+### Close open sandbox payments
+
+Do this before you change to production keys. It stops the shop from asking the production system about sandbox payments.
+
+1. Wait 30 minutes after your last test. Unfinished payments expire at Revolut in that time.
+2. Run:
+
+   ```bash
+   php artisan revolut:reconcile
+   ```
+
+**Expected:** the last line ends with `failed 0.`
+
+### Switch the method off
+
+1. In `.env`, set `REVOLUT_ENABLED=false`.
+2. If you used a tunnel, set `APP_URL` and `TRUSTED_PROXIES` back to their old values. They are in `.env.backup`.
+3. Run `php artisan config:clear`.
+4. Stop the tunnel and `php artisan serve` with `Ctrl+C` in their windows.
+
+**Expected:** Revolut Pay is no longer shown at checkout.
+
+### Delete old webhooks
+
+Each new tunnel address adds a webhook to your sandbox account. Revolut allows at most 10. The package lists them but does not delete them.
+
+1. See the list:
+
+   ```bash
+   php artisan revolut:webhook --list
+   ```
+
+   It prints a table with the columns `ID`, `URL` and `Events`. Copy the ID of a webhook that you no longer need. If the list is empty, it prints `No webhooks are registered.`
+
+2. Enter your secret key. Nothing appears while you paste it, and it is not saved in the command history.
+
+   ```bash
+   read -rs REVOLUT_KEY
+   ```
+
+   Paste the key and press Enter.
+
+3. Delete the webhook. Replace `WEBHOOK-ID`:
+
+   ```bash
+   curl -s -o /dev/null -w "%{http_code}\n" -X DELETE \
+     https://sandbox-merchant.revolut.com/api/webhooks/WEBHOOK-ID \
+     -H "Authorization: Bearer $REVOLUT_KEY" \
+     -H "Revolut-Api-Version: 2026-10-06"
+   ```
+
+   A number that starts with `2` means success. `401` means a wrong key. `404` means a wrong ID.
+
+   For a production webhook, use `https://merchant.revolut.com` and the production key. **Do not delete the webhook of your live shop**, or it gets no more messages.
+
+4. Remove the key from the terminal:
+
+   ```bash
+   unset REVOLUT_KEY
+   ```
+
+5. Run the list again. The webhook is gone.
+
+### Checklist
+
+| # | Test | Passed | Failed | Not needed |
+|---|---|---|---|---|
+| 1 | First successful payment | ☐ | ☐ | |
+| 2 | Create a test customer | ☐ | ☐ | |
+| 3 | Pay from a Revolut account | ☐ | ☐ | |
+| 4 | Declined card, then retry | ☐ | ☐ | |
+| 5 | The customer cancels | ☐ | ☐ | |
+| 6 | Declined account payment | ☐ | ☐ | ☐ no GBP |
+| 7 | The message arrives without a return | ☐ | ☐ | |
+| 8 | Two tabs | ☐ | ☐ | |
+| 9 | Refunds | ☐ | ☐ | |
+| 10 | Every shop currency | ☐ | ☐ | ☐ one currency |
+| 11 | The message is missed | ☐ | ☐ | |
+
+**Everything passed?** Continue with [Go live](../README.md#go-live).
+
+**Something failed?** Find the symptom in [Troubleshooting](../README.md#troubleshooting). Do not go live before tests 1, 4, 7, 8, 9 and 11 pass.
