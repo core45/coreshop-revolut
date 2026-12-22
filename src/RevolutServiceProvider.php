@@ -6,6 +6,7 @@ namespace Core45\Revolut;
 
 use Core45\Payments\Enums\PaymentMethodId;
 use Core45\Payments\PaymentMethodRegistry;
+use Core45\Revolut\Console\RegisterRevolutWebhookCommand;
 use Core45\Revolut\Contracts\RevolutClient;
 use Core45\Revolut\Services\HttpRevolutClient;
 use Illuminate\Support\ServiceProvider;
@@ -52,5 +53,9 @@ final class RevolutServiceProvider extends ServiceProvider
 
         $this->loadTranslationsFrom(__DIR__.'/../resources/lang', 'revolut');
         $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
+
+        if ($this->app->runningInConsole()) {
+            $this->commands([RegisterRevolutWebhookCommand::class]);
+        }
     }
 }
