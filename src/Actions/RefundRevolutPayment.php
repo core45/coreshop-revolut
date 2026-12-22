@@ -513,8 +513,9 @@ final readonly class RefundRevolutPayment
     }
 
     /**
-     * Logs once that a person has to look for this refund, or repair the lookup when that is
-     * what fails: until it works, nobody can tell whether the money was returned.
+     * Logs once that a person has to look for this refund. While the lookup fails, nobody can
+     * tell whether the money was returned, so the log asks once a day to repair the lookup.
+     * That does not count as reported: the refund may still need a person afterwards.
      *
      * A RevolutApiException message carries no secrets. Any other may hold query bindings.
      */
@@ -524,28 +525,26 @@ final readonly class RefundRevolutPayment
             return;
         }
 
-        $isFirst = RevolutRefund::query()->whereKey($refund->id)->whereNull('reported_at')->update(['reported_at' => now()]) === 1;
-
-        if (!$isFirst) {
-            return;
-        }
-
         $context = [
             'order' => $refund->orderNumber(),
             'amount' => $refund->amount,
             'currency' => $refund->currency,
         ];
 
-        if ($lookupError === null) {
-            Log::error('Revolut: the result of a refund is still unknown, check it in the Revolut panel', $context);
+        if ($lookupError !== null) {
+            if (Cache::add('revolut:refund-lookup-failed:'.$refund->id, true, now()->addDay())) {
+                Log::error('Revolut: the result of a refund is still unknown, because the lookup at Revolut failed; repair the lookup, do not refund by hand', [
+                    ...$context,
+                    'error' => $lookupError instanceof RevolutApiException ? $lookupError->getMessage() : $lookupError::class,
+                ]);
+            }
 
             return;
         }
 
-        Log::error('Revolut: the result of a refund is still unknown, because the lookup at Revolut failed; repair the lookup, do not refund by hand', [
-            ...$context,
-            'error' => $lookupError instanceof RevolutApiException ? $lookupError->getMessage() : $lookupError::class,
-        ]);
+        if (RevolutRefund::query()->whereKey($refund->id)->whereNull('reported_at')->update(['reported_at' => now()]) === 1) {
+            Log::error('Revolut: the result of a refund is still unknown, check it in the Revolut panel', $context);
+        }
     }
 
     /**
