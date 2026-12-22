@@ -124,7 +124,7 @@ If check 3, 4 or 5 fails, or the order was deleted, a critical log entry names i
 |---|---|
 | `second payment for an already paid order, refund it` | The order has another recorded Revolut payment |
 | `payment completed for an order that was marked paid in another way` | The order is paid, but without a recorded Revolut payment: by hand or by another gateway |
-| `payment completed for a deleted order, refund it or restore the order` | The order was deleted. The payment is not recorded. After the order is restored, the next check can confirm it |
+| `payment completed for a deleted order, refund it or restore the order` | The order was deleted. Found by the webhook or by `revolut:reconcile`. The payment is not recorded. After the order is restored, the next check confirms it |
 | `the order changed while its payment was being recorded, compare the amounts` | The order was edited between the check of the amount and the save. It stays paid |
 
 "Once" is remembered in the cache for 30 days, so clearing the cache can repeat an entry.
@@ -133,7 +133,7 @@ An unpaid order that was moved to another payment method can still be paid by it
 
 **The missed-payment check** (`revolut:reconcile`) looks at orders with an open attempt of the environment in use, also when they are paid, deleted or moved to another payment method. The time limit counts from the start of the attempt. The recorded payment of an order is not checked again.
 
-**Sandbox on a live shop:** with `sandbox` on and `APP_ENV=production`, the method is hidden and no payment is confirmed. The log does not mention that the method is hidden.
+**Sandbox on a live shop:** with `sandbox` on and `APP_ENV=production`, the method is hidden and no payment is confirmed. `revolut:reconcile` prints a warning at every run and logs it at most once a day: `sandbox mode is on in a production app, so Revolut Pay is hidden and live payments are not checked. Set REVOLUT_SANDBOX=false.` Nothing else reports it, and the scheduler runs the command only when a secret key is set.
 
 **Protection against paying twice:** two browser tabs share one Revolut order, so only one payment is possible. If the order amount has changed, the old Revolut order is cancelled before a new one is created. While the shop holds a payment for an order, it never starts another one, even if the order is set back to unpaid. After a full refund the order can be paid again.
 
@@ -195,13 +195,13 @@ The shop looks for such a refund with `GET /api/orders?merchant_order_data_refer
 - amount and currency are the same;
 - its reference is our key, or is missing.
 
-Only an empty list means "not found". Any other match, and any answer the shop cannot read, counts as "could not ask". Then nothing is sent, and staff are told to try again in a few minutes.
+A refund that is already saved in another row is passed over. If nothing else is found, the answer is "not found", unless Revolut returned more money than the completed refunds explain. That case, any other match and any answer the shop cannot read count as "could not ask". Then nothing is sent, and staff are told to try again in a few minutes.
 
 | Time | What happens |
 |---|---|
 | Up to 24 hours after `sent_at` | If Revolut does not know the refund, staff can repeat it. The same request goes out with the original key. Revolut does not document how long it remembers a key, so the shop does not do this later |
 | 24 to 96 hours | Nothing is sent. The shop only looks |
-| After 96 hours | If Revolut does not know the refund, and reports no more refunded money than the completed refunds explain, it becomes `failed`. Otherwise it stays `requested`, one error is logged and staff are sent to the Merchant dashboard |
+| After 96 hours | If Revolut does not know the refund, and reports no more refunded money than the completed refunds explain, it becomes `failed`. Otherwise it stays `requested` and one error is logged. If the lookup works, the entry ends with `check it in the Revolut panel`, and staff are sent to the Merchant dashboard. If the lookup fails, it ends with `repair the lookup, do not refund by hand`, and `error` names the cause |
 | 24 hours after an unknown refund was found or repeated | The same amount is refused, because staff were told to repeat it. Other amounts work |
 
 While a refund is `requested`, no other refund of that payment is sent. Revolut documents the filter for refunds, but not how soon a new refund appears in the list. [Sandbox test 10](SANDBOX.md#test-10-find-a-refund-again) checks it.

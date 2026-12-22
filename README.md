@@ -544,7 +544,7 @@ Find the second line here. The messages call the Merchant dashboard "the Revolut
 | **Only ... of this payment can still be refunded** | Enter the number from the message, or a lower one |
 | **The whole payment is already refunded, or the refund is on its way** | Nothing. There is no money left to refund |
 | **Revolut could not be asked about this payment** | Nothing was sent. Try again later |
-| **The result of an earlier refund ... is still unknown, and Revolut could not be asked about it right now** | Nothing was sent. Wait a few minutes and try again. Do not make the refund in the Merchant dashboard |
+| **The result of an earlier refund ... is still unknown, and Revolut could not be asked about it right now** | Nothing was sent. Wait a few minutes and try again. Do not make the refund in the Merchant dashboard. The message also says: "If this message is still here tomorrow, contact the person who runs the shop's server." That person repairs the [refund lookup](#refund-button) |
 | **Revolut declined the refund**, or **did not accept the refund** | The customer did not get the money. See **Refund failed** in [Exceptions](#exceptions-and-what-to-do) |
 | **The result of the refund ... is unknown** | The money may already be on its way. [Follow these steps](#if-the-result-of-a-refund-is-unknown) |
 | **Reload the page first**, or **it is too late to repeat it safely**, or **The shop could not find out what happened** | An earlier refund is still unknown. [Follow these steps](#if-the-result-of-a-refund-is-unknown) |
@@ -595,14 +595,14 @@ Your Merchant dashboard is at <https://business.revolut.com/merchant>. The log i
 |---|---|---|---|
 | **Refund still processing** | The refund is not finished in the Merchant dashboard | How long ago it was sent | Wait up to 2 days. Do not refund again. Do not set the order to Refunded yet |
 | **Refund failed** | The rejection message, or log: `refund failed, the customer did not get the money` | The reason. `insufficient_funds` means that your Revolut Business account has too little money | Fix the cause, for example add money. Then refund again |
-| **Refund result unknown** | The message says so. After 4 days also the log: `the result of a refund is still unknown` | How long ago it was sent | Follow [these steps](#if-the-result-of-a-refund-is-unknown) |
+| **Refund result unknown** | The message says so. After 4 days also the log, once: `the result of a refund is still unknown` | How the log entry ends | `check it in the Revolut panel`, or no log entry yet: follow [these steps](#if-the-result-of-a-refund-is-unknown). `repair the lookup, do not refund by hand`: first repair the [refund lookup](#refund-button) |
 | **Refund made in the Revolut dashboard** | You made it there | The refunded amount at Revolut | The shop counts it before the next refund, but does not show it on the order. Write a comment in **Order History**. Change the status by hand |
 | **Second payment** for a paid order | Log: `second payment for an already paid order, refund it` | Both payments in the Merchant dashboard | Refund the second payment **in the Revolut dashboard**. The shop button refunds only the first one |
 | **Order marked paid in another way**, and then a Revolut payment arrives. For example: someone used the **Paid** switch, or the customer also paid with another method | Log: `payment completed for an order that was marked paid in another way` | Is it the same money? Look for a second payment in the Merchant dashboard, at the other payment provider and in your bank account | Paid twice: refund the Revolut payment **in the Revolut dashboard**. Paid once: do not refund |
 | **Payment method changed** on an unpaid order after the customer opened Revolut | The order is paid. **Gateway Name** is `revolut`, but the payment method is another one | The payment in the Merchant dashboard | Handle the order as paid. To refund, use the Revolut dashboard: the shop button follows the payment method of the order |
 | **Order changed during the payment** | Log: `the order changed while its payment was being recorded, compare the amounts`. The order is paid | `order_amount` and `paid_amount` in the log entry | Refund the difference, or ask the customer for the rest |
 | **Late payment**: paid after the order was cancelled or refunded, or its stock was released | Log: `late payment recorded as paid, check the order and its stock`. The order is now paid | Is the product still in stock? Did you already tell the customer that the order was cancelled? | Ship it, or refund it in full |
-| **Payment for a deleted order** | Log: `payment completed for a deleted order` | The order. The order list has a filter for deleted records | Restore the order and run `php artisan revolut:reconcile ORDER-UUID`. Or refund in the Revolut dashboard |
+| **Payment for a deleted order** | Log: `payment completed for a deleted order` | The order. The order list has a filter for deleted records | Restore the order. The next check, within 15 minutes, records the payment. `php artisan revolut:reconcile ORDER-UUID` does it at once, and is needed if the payment was started more than 14 days ago. Or leave the order deleted and refund in the Revolut dashboard |
 | **Payment does not match the order** | Log: `completed payment does not match the order, not marked paid`. The order stays unpaid | The amounts and `failed_check` in the log entry. Was the order changed after the customer started to pay? | Do not mark the order as paid. Refund in the Revolut dashboard and ask the customer to order again |
 | **Payment attempt is missing on the order** | Log: `payment completed for an attempt that is no longer recorded` | The payment in the Merchant dashboard | Refund in the Revolut dashboard, or ask your developer to repair the order |
 | **Paid order set back to unpaid by hand** | The customer sees "We already have a payment for this order" | `revolut_payment` in **Additional Data** | Set the order back to paid. To return the money, refund it after that |
@@ -636,7 +636,7 @@ Start with [Find problems](#find-problems). The log often names the cause.
 | **Revolut Pay is missing at checkout** | One of the two keys or the webhook secret is empty | Run the check in [Configure, step 5](#step-5-switch-it-on). It must print `bool(true)` |
 | | `REVOLUT_ENABLED` is `false`, or old settings are cached | Set it to `true` and load the settings |
 | | The shop's `config/payment-methods.php` switches method 14 off | Remove the `active` and `show_on_frontend` lines of method 14 there |
-| | `REVOLUT_SANDBOX` is `true` and `APP_ENV` is `production`. The shop hides the method then, and the log does not say so | On a live shop, use the [production keys](#production-keys) and `REVOLUT_SANDBOX=false`. On a test shop, set `APP_ENV=staging`. Then load the settings |
+| | `REVOLUT_SANDBOX` is `true` and `APP_ENV` is `production`. The shop hides the method then. `php artisan revolut:reconcile` prints `sandbox mode is on in a production app`, and the log has the same warning at most once a day | On a live shop, use the [production keys](#production-keys) and `REVOLUT_SANDBOX=false`. On a test shop, set `APP_ENV=staging`. Then load the settings |
 | | The order currency is not supported | See the [currency list](#what-you-get) |
 | **No button, and the text "Revolut Pay is not available right now"** | An ad blocker or privacy extension blocks the Revolut script | Try a private window without extensions |
 | | The public key is wrong or from the other environment | Copy it again. Both keys must come from the same environment |
@@ -691,6 +691,7 @@ Start with [Find problems](#find-problems). The log often names the cause.
 | | The order was marked paid by hand | The shop knows no Revolut payment for it. Refund it in the Revolut dashboard |
 | | You may not edit orders | Ask an administrator for the permission |
 | | The shop does not include the refund action | See [shop duties](#install-step-4-check-the-shop-duties), number 2 |
+| **The refund lookup keeps failing**: staff read for a day that Revolut could not be asked about an earlier refund | The secret key is wrong, or the shop cannot reach Revolut | Look in the [log](#find-problems) for `Revolut findOrders failed` or `Revolut getOrder failed`. Repair the key or the connection. Then try the refund again and read the new message. No such entry? Send the log to your developer |
 
 ### Commands that fail
 
@@ -756,7 +757,7 @@ Checked 2, confirmed 1, failed 1.
 
 - **Checked:** orders with an open payment, also orders that are already paid, deleted or moved to another payment method. `0` is normal when nobody is paying.
 - **Confirmed:** payments that were now recorded.
-- **Failed:** orders that could not be checked, or that need a person, for example because of a second payment. Look in the [log](#find-problems). The next run tries again.
+- **Failed:** orders that could not be checked, or that need a person, for example because of a second payment or a payment for a deleted order. Look in the [log](#find-problems). The next run tries again.
 
 If there was an unfinished refund, lines about refunds come before the summary of the payments:
 
