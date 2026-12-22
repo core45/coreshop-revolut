@@ -110,10 +110,14 @@ final class ConfirmRevolutPayment
         } catch (\Throwable $exception) {
             // A listener of the payment event runs after the commit, so the payment may be
             // recorded all the same, and the next delivery would only find a replay.
-            $order->refresh();
+            try {
+                $order->refresh();
 
-            if ($order->paid && self::recordedOrderId($order) === $remote->id) {
-                $this->logLatePayment($order, $remote, $latePaymentCondition);
+                if ($order->paid && self::recordedOrderId($order) === $remote->id) {
+                    $this->logLatePayment($order, $remote, $latePaymentCondition);
+                }
+            } catch (\Throwable $refreshException) {
+                report($refreshException);
             }
 
             throw $exception;

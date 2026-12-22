@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Core45\Revolut\Http\Controllers;
 
 use App\Models\Order;
+use Core45\Payments\Enums\PaymentMethodId;
 use Core45\Payments\Support\OrderReturnReference;
 use Core45\Revolut\Actions\StartRevolutPayment;
 use Core45\Revolut\Enums\RevolutOrderState;
@@ -61,7 +62,11 @@ final class RevolutPayController extends Controller
         $model = $hasButton ? PayableOrder::find($order) : PayableOrder::unpaid($order);
 
         if (!$model instanceof Order) {
-            return $this->toCheckoutFailed(Order::query()->where('uuid', $order)->first());
+            // Never sign a reference for an order of another payment method.
+            return $this->toCheckoutFailed(Order::query()
+                ->where('uuid', $order)
+                ->where('payment_method_id', PaymentMethodId::Revolut->value)
+                ->first());
         }
 
         try {
@@ -151,7 +156,7 @@ final class RevolutPayController extends Controller
     }
 
     /**
-     * With the signed reference when the order exists, so a customer without a session still
+     * With the signed reference when a Revolut order exists, so a customer without a session still
      * reaches the order.
      */
     private function toCheckoutFailed(?Order $order): RedirectResponse
