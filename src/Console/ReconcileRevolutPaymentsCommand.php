@@ -16,6 +16,7 @@ use Core45\Revolut\Enums\RefundState;
 use Core45\Revolut\Exceptions\RevolutApiException;
 use Core45\Revolut\Models\RevolutRefund;
 use Core45\Revolut\RevolutPaymentMethod;
+use Core45\Revolut\RevolutServiceProvider;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
@@ -46,6 +47,8 @@ final class ReconcileRevolutPaymentsCommand extends Command
         $argument = $this->argument('order');
         $uuid = is_string($argument) && $argument !== '' ? $argument : null;
 
+        $this->warnAboutSandboxOnProduction();
+
         $paymentSummary = $this->reconcilePayments($uuid, $client, $paymentMethod, $confirmPayment);
         $refundSummary = $this->reconcileRefunds($uuid, $refundPayment);
 
@@ -56,6 +59,24 @@ final class ReconcileRevolutPaymentsCommand extends Command
         $this->info($paymentSummary);
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The checkout hides the method without a word. The scheduler runs this every 15 minutes,
+     * so the log gets it once a day.
+     */
+    private function warnAboutSandboxOnProduction(): void
+    {
+        if (!RevolutServiceProvider::isSandboxOnProduction()) {
+            return;
+        }
+
+        $text = 'Revolut: sandbox mode is on in a production app, so Revolut Pay is hidden and live payments are not checked. Set REVOLUT_SANDBOX=false.';
+        $this->warn($text);
+
+        if (Cache::add('revolut:sandbox-on-production', true, now()->addDay())) {
+            Log::warning($text);
+        }
     }
 
     /**
