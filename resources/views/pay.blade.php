@@ -1,7 +1,7 @@
 @extends('layouts.front')
 
 @section('content')
-    <section class="max-w-screen-md mx-auto w-full px-4 py-12">
+    <section class="max-w-screen-md mx-auto w-full px-4 pt-28 pb-12">
         <h1 class="text-2xl font-medium">{{ __('revolut::messages.pay.heading') }}</h1>
 
         @if ($notice)
@@ -54,9 +54,11 @@
                 const unavailable = @js(__('revolut::messages.pay.unavailable'));
                 const box = document.getElementById('revolut-pay-error');
                 const fail = (message) => { box.textContent = message; box.hidden = false; };
+                let hasPaymentStarted = false;
 
                 const createOrder = async () => {
                     box.hidden = true;
+                    hasPaymentStarted = false;
 
                     let response;
                     try {
@@ -77,6 +79,7 @@
                     }
 
                     if (response.ok && body.token) {
+                        hasPaymentStarted = true;
                         return { publicId: body.token };
                     }
 
@@ -92,6 +95,14 @@
                     const { revolutPay } = await window.RevolutCheckout.payments({
                         publicToken: @js($publicKey),
                         locale: @js($locale),
+                    });
+
+                    // A rejected mount() does not throw, it only sends this event. A message from createOrder is
+                    // more specific, so it stays.
+                    revolutPay.on('payment', (event) => {
+                        if (event.type !== 'error' || !box.hidden) { return; }
+
+                        fail(hasPaymentStarted ? @js(__('revolut::messages.return.failed')) : unavailable);
                     });
 
                     revolutPay.mount(document.getElementById('revolut-pay'), {
