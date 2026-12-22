@@ -9,23 +9,25 @@ use Core45\Payments\Enums\PaymentMethodId;
 use Core45\Revolut\Actions\ConfirmRevolutPayment;
 use Core45\Revolut\Actions\RefundRevolutPayment;
 use Core45\Revolut\Contracts\RevolutClient;
+use Core45\Revolut\DTO\RevolutOrder;
 use Core45\Revolut\Enums\ConfirmationResult;
 use Core45\Revolut\Enums\RefundState;
-use Core45\Revolut\Enums\RevolutOrderState;
 use Core45\Revolut\Exceptions\RevolutApiException;
 use Core45\Revolut\RevolutPaymentMethod;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
  * Asks Revolut about unpaid orders, for webhooks that never arrived, and about refunds that
  * are not finished. It never sends a refund.
  *
- * It only finds out which attempts are worth confirming or closing. Whether a payment pays
- * an order is decided by ConfirmRevolutPayment alone.
+ * Whether a payment pays an order is decided by ConfirmRevolutPayment alone.
  */
 final class ReconcileRevolutPaymentsCommand extends Command
 {
+    private const int REJECTION_DAYS = 30;
+
     protected $signature = 'revolut:reconcile
         {order? : Order uuid}
         {--hours= : Look-back window, default revolut.reconcile_hours}';
@@ -140,9 +142,9 @@ final class ReconcileRevolutPaymentsCommand extends Command
 
             foreach ($attemptIds as $attemptId) {
                 try {
-                    if ($this->reconcileAttempt($order, $attemptId, $client, $paymentMethod, $confirmPayment)) {
-                        $confirmed++;
-                    }
+                    $result = $this->reconcileAttempt($order, $attemptId, $uuid !== null, $client, $paymentMethod, $confirmPayment);
+                    $confirmed += $result === ConfirmationResult::Confirmed ? 1 : 0;
+                    $orderFailed = $orderFailed || $result === ConfirmationResult::Rejected;
                 } catch (\Throwable $exception) {
                     report($exception);
                     $orderFailed = true;
@@ -174,14 +176,27 @@ final class ReconcileRevolutPaymentsCommand extends Command
     }
 
     /**
-     * @return bool whether the attempt confirmed the order now
+     * ConfirmRevolutPayment also closes an attempt that can never pay the order any more. One
+     * that Revolut does not know is closed here.
+     *
+     * @param  bool  $repeatRejection  whether to log a mismatch again that is known already
      *
      * @throws RevolutApiException
      */
-    private function reconcileAttempt(Order $order, string $attemptId, RevolutClient $client, RevolutPaymentMethod $paymentMethod, ConfirmRevolutPayment $confirmPayment): bool
-    {
+    private function reconcileAttempt(
+        Order $order,
+        string $attemptId,
+        bool $repeatRejection,
+        RevolutClient $client,
+        RevolutPaymentMethod $paymentMethod,
+        ConfirmRevolutPayment $confirmPayment,
+    ): ConfirmationResult {
+        $rejectionKey = $this->rejectionKey($order, $attemptId);
+
         try {
-            $remote = $client->getOrder($attemptId);
+            $result = !$repeatRejection && Cache::has($rejectionKey) && $this->isStillPaid($client->getOrder($attemptId))
+                ? ConfirmationResult::Rejected
+                : $confirmPayment->handle($order, $attemptId);
         } catch (RevolutApiException $exception) {
             if ($exception->httpStatus !== 404) {
                 throw $exception;
@@ -193,44 +208,41 @@ final class ReconcileRevolutPaymentsCommand extends Command
             ]);
             $paymentMethod->closeAttempt($order, $attemptId);
 
-            return false;
+            return ConfirmationResult::NotPaid;
         }
 
-        if ($remote->id === $attemptId && in_array($remote->state, [RevolutOrderState::Cancelled, RevolutOrderState::Failed], true)) {
-            $paymentMethod->closeAttempt($order, $attemptId);
-
-            return false;
+        if ($result === ConfirmationResult::Rejected) {
+            Cache::put($rejectionKey, true, now()->addDays(self::REJECTION_DAYS));
         }
 
-        if (!$remote->isPaid()) {
-            return false;
-        }
-
-        // It can never pay the order any more, so it is closed here without a second request.
-        if ($remote->id === $attemptId && $remote->amount > 0 && $remote->refundedAmount >= $remote->amount) {
-            Log::warning('Revolut reconcile: the payment was fully refunded, attempt closed', [
-                'order' => $order->uuid,
-                'revolut_order_id' => $attemptId,
-                'refunded_amount' => $remote->refundedAmount,
-            ]);
-            $paymentMethod->closeAttempt($order, $attemptId);
-
-            return false;
-        }
-
-        $result = $confirmPayment->handle($order, $attemptId);
-
-        if ($result === ConfirmationResult::SecondPayment || $result === ConfirmationResult::Rejected) {
+        if ($result === ConfirmationResult::Rejected || $result === ConfirmationResult::SecondPayment) {
             $this->error(sprintf('Order %s: payment %s needs a person, see the log.', $order->uuid, $attemptId));
         }
 
-        if ($result !== ConfirmationResult::Confirmed) {
-            return false;
+        if ($result === ConfirmationResult::Confirmed) {
+            $this->line(sprintf('Order %s confirmed (%s).', $order->uuid, $attemptId));
         }
 
-        $this->line(sprintf('Order %s confirmed (%s).', $order->uuid, $attemptId));
+        return $result;
+    }
 
-        return true;
+    /**
+     * Remembers a payment that does not match its order, so its critical log entry is not
+     * written again every 15 minutes. Changing what the order costs makes it a new question.
+     */
+    private function rejectionKey(Order $order, string $attemptId): string
+    {
+        return 'revolut:rejected:'.sha1(implode('|', [
+            $attemptId,
+            (string) $order->total,
+            (string) $order->total_in_currency,
+            (string) $order->currency_code,
+        ]));
+    }
+
+    private function isStillPaid(RevolutOrder $remote): bool
+    {
+        return $remote->isPaid() && $remote->refundedAmount < (int) $remote->amount;
     }
 
     /**
