@@ -12,7 +12,10 @@ enum ConfirmationResult
     /** The payment was recorded now. */
     case Confirmed;
 
-    /** The same payment was recorded before. */
+    /**
+     * This payment is already recorded on the order. It does not say that the order is
+     * marked paid now: staff may have set it back to unpaid. Read `$order->paid` for that.
+     */
     case AlreadyPaid;
 
     /** The order was already paid by something else; this payment has to be refunded. */

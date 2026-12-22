@@ -22,9 +22,9 @@ use Illuminate\Support\Facades\Log;
  * 1. signature invalid or timestamp stale              400
  * 2. not an ORDER_COMPLETED event with an order id     204
  * 3. no such order                                     204, warning
- * 4. not a recorded payment attempt (e.g. a refund)    204, info
- * 5. order soft-deleted                                204, critical
- * 6. Revolut API error                                 503, so Revolut sends the event again
+ * 4. not a recorded payment attempt (e.g. a refund)    204, info; critical if it was one
+ * 5. order soft-deleted                                204, critical; info if already recorded
+ * 6. Revolut API error                                 503, error, so Revolut sends it again
  * 7. any ConfirmationResult                            204
  *
  * Everything a repeated delivery cannot change is acknowledged. Never log the raw body or
@@ -66,12 +66,22 @@ final class RevolutWebhookController extends Controller
         $context = ['order' => $order->uuid, 'revolut_order_id' => $revolutOrderId];
 
         if (!array_key_exists($revolutOrderId, $paymentMethod->attemptsFor($order))) {
-            Log::info('Revolut webhook: not a recorded payment attempt', $context);
+            if ($this->isLostAttempt($order, $revolutOrderId)) {
+                Log::critical('Revolut webhook: payment completed for an attempt that is no longer recorded, check the order', $context);
+            } else {
+                Log::info('Revolut webhook: not a recorded payment attempt', $context);
+            }
 
             return response()->noContent();
         }
 
         if ($order->trashed()) {
+            if (ConfirmRevolutPayment::recordedOrderId($order) === $revolutOrderId) {
+                Log::info('Revolut webhook: payment of a deleted order was already recorded', $context);
+
+                return response()->noContent();
+            }
+
             Log::critical('Revolut webhook: payment completed for a deleted order, refund it or restore the order', $context);
 
             return response()->noContent();
@@ -79,8 +89,13 @@ final class RevolutWebhookController extends Controller
 
         try {
             $result = $confirmPayment->handle($order, $revolutOrderId);
-        } catch (RevolutApiException) {
-            // The client has already logged the error.
+        } catch (RevolutApiException $exception) {
+            // The client logs failed calls, but not a missing key or an answer without an id.
+            Log::error('Revolut webhook: the payment could not be checked, waiting for the next delivery', [
+                ...$context,
+                'message' => $exception->getMessage(),
+            ]);
+
             return response()->noContent(503);
         }
 
@@ -105,6 +120,18 @@ final class RevolutWebhookController extends Controller
             ->where('payment_gateway_name', RevolutPaymentMethod::GATEWAY)
             ->where('payment_gateway_order_id', $revolutOrderId)
             ->first();
+    }
+
+    /**
+     * The order still names this attempt as its current one, but `orders.data` does not hold
+     * it any more, for example because staff saved an older copy of the order.
+     */
+    private function isLostAttempt(Order $order, string $revolutOrderId): bool
+    {
+        return !$order->paid
+            && $order->payment_gateway_name === RevolutPaymentMethod::GATEWAY
+            && $order->payment_gateway_order_id === $revolutOrderId
+            && ConfirmRevolutPayment::recordedOrderId($order) !== $revolutOrderId;
     }
 
     private function stringOrNull(mixed $value): ?string
