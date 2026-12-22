@@ -252,7 +252,8 @@ final class RevolutPaymentMethod extends AbstractPaymentMethod implements Proces
                 $locked->data = [...(array) $locked->data, self::ATTEMPTS_KEY => $after];
             }
 
-            $locked->save();
+            // Model events of a deleted order could give its products back. KeepRevolutOrderData is not needed: the row is fresh.
+            $locked->trashed() ? $locked->saveQuietly() : $locked->save();
         });
 
         $order->refresh();
