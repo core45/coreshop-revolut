@@ -6,6 +6,8 @@ namespace Core45\Revolut;
 
 use Core45\Payments\Enums\PaymentMethodId;
 use Core45\Payments\PaymentMethodRegistry;
+use Core45\Revolut\Contracts\RevolutClient;
+use Core45\Revolut\Services\HttpRevolutClient;
 use Illuminate\Support\ServiceProvider;
 
 final class RevolutServiceProvider extends ServiceProvider
@@ -25,6 +27,8 @@ final class RevolutServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/../config/revolut.php', 'revolut');
+
+        $this->app->bind(RevolutClient::class, HttpRevolutClient::class);
     }
 
     public function boot(): void
