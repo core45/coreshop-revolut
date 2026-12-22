@@ -280,8 +280,9 @@ Do the tests in this order. The steps for each one are below the table. The last
 | 7 | [Webhook without a return](#test-7-the-webhook-arrives-but-the-customer-does-not-return) | Nothing, the tab is closed | Paid: green tick. Paid status | One completed payment |
 | 8 | [Two tabs](#test-8-two-tabs) | First tab: order confirmation page. Second tab: no second payment | Paid once | **One** completed payment, not two |
 | 9 | [Refunds](#test-9-refunds) | Nothing | Refund messages. The order status does not change | The refunds, with the full amount returned |
-| 10 | [Every currency](#test-10-every-shop-currency) | Order confirmation page, correct currency | Paid: green tick, for each order | One completed payment in each currency |
-| 11 | [Missed webhook](#test-11-the-webhook-is-missed) | The return page does not load | Not paid, then paid after the command | One completed payment |
+| 10 | [Find a refund again](#test-10-find-a-refund-again) | Nothing | The shop refuses to send the same refund twice | **One** refund of 5,00, not two |
+| 11 | [Every currency](#test-11-every-shop-currency) | Order confirmation page, correct currency | Paid: green tick, for each order | One completed payment in each currency |
+| 12 | [Missed webhook](#test-12-the-webhook-is-missed) | The return page does not load | Not paid, then paid after the command | One completed payment |
 
 <!-- VERIFY: wording of states in the sandbox Merchant dashboard for payments and refunds -->
 
@@ -439,7 +440,7 @@ Use a paid order in the shop's **main currency** with a total above 10,00.
    Checked 0, confirmed 0, failed 0.
    ```
 
-   If a refund was still open, lines about refunds come before it.
+   If a refund was still open, lines about refunds come before it. They are explained in [Commands](../README.md#commands).
 
 9. Reload the order, and open the payment in the Merchant dashboard.
 
@@ -447,7 +448,75 @@ Use a paid order in the shop's **main currency** with a total above 10,00.
 
 Now change the order status by hand, as described in [Change the order status](../README.md#change-the-order-status).
 
-### Test 10: Every shop currency
+### Test 10: Find a refund again
+
+If the connection breaks during a refund, the shop asks Revolut whether the refund arrived. This test proves that Revolut can answer. It needs a person who can use the terminal.
+
+**Do this only in the test shop.** Point 5 changes a refund record in its database.
+
+1. Place a new order in the main currency, with a total above 10,00, and pay with `4929420573595709`.
+2. Refund `500`, as in test 9.
+3. In the shop folder, print the reference of this refund:
+
+   ```bash
+   php artisan tinker --execute='echo Core45\Revolut\Models\RevolutRefund::latest("id")->value("idempotency_key"), PHP_EOL;'
+   ```
+
+   ```text
+   f1374e7f-e1cc-4360-9737-021f30a38d87
+   ```
+
+4. Ask Revolut for it. First enter your sandbox secret key. Nothing appears while you paste it.
+
+   ```bash
+   read -rs REVOLUT_KEY
+   ```
+
+   Then replace `REFUND-REFERENCE` with the reference from point 3:
+
+   ```bash
+   curl -s "https://sandbox-merchant.revolut.com/api/orders?merchant_order_data_reference=REFUND-REFERENCE" \
+     -H "Authorization: Bearer $REVOLUT_KEY" \
+     -H "Revolut-Api-Version: 2026-10-06"
+   ```
+
+   **Expected:** one order with `"type": "refund"`, `"amount": 500` and your reference. If the list is empty, repeat the command every minute, and write down how long it took.
+
+   <!-- VERIFY: the list returns refunds by their reference, and how soon after the refund -->
+
+5. Make the shop forget the answer, as if the connection had broken:
+
+   ```bash
+   php artisan tinker --execute='Core45\Revolut\Models\RevolutRefund::latest("id")->first()->update(["state" => "requested", "refund_id" => null]);'
+   ```
+
+6. Let the shop look for the refund. Use the UUID of this order:
+
+   ```bash
+   php artisan revolut:reconcile ORDER-UUID
+   ```
+
+   ```text
+   Order ORDER-UUID: refund of 5,00 PLN is completed.
+   Refunds checked 1, completed 1, failed 0.
+   Checked 0, confirmed 0, failed 0.
+   ```
+
+   **Expected:** the refund is `completed` or `processing`. `requested` means that the shop did not find it. If only the last line appears, the scheduler was faster and has already found it. That is fine.
+
+7. Reload the order, click **Refund payment** and enter `500` again.
+
+   **Expected:** **The payment gateway rejected the refund.** The second line says that the earlier refund has reached Revolut. The Merchant dashboard shows only one refund of 5,00.
+
+8. Remove the key from the terminal:
+
+   ```bash
+   unset REVOLUT_KEY
+   ```
+
+**The list is still empty after 10 minutes, or the shop does not find the refund?** The test failed. [Open an issue](https://github.com/core45/coreshop-revolut/issues) before you go live. Leave out the key.
+
+### Test 11: Every shop currency
 
 Skip this test if your shop has one currency.
 
@@ -461,10 +530,10 @@ For each active currency:
 
 Then refund one order in a **foreign** currency:
 
-1. Try a partial amount. **Expected:** the shop refuses. Partial refunds work only in the main currency.
-2. Leave the filled-in amount and confirm. **Expected:** the full amount goes back in the foreign currency.
+1. Enter `500`. **Expected:** the shop refuses. The second line says that only a full refund is possible, and which number to enter.
+2. Reload the page, click **Refund payment**, leave the filled-in amount and confirm. **Expected:** the full amount goes back in the foreign currency.
 
-### Test 11: The webhook is missed
+### Test 12: The webhook is missed
 
 Sometimes a webhook is lost, for example when the server is down. The shop must find the payment later. In this test you make the shop unreachable on purpose. Do it last.
 
@@ -516,7 +585,7 @@ Do this first, before you cancel orders or change to production keys. Production
    php artisan revolut:reconcile
    ```
 
-**Expected:** the last line ends with `failed 0.` If a refund is still open, wait and run the command again.
+**Expected:** the last line ends with `failed 0.` If a line says that a refund is `processing` or `requested`, wait and run the command again.
 
 ### Clean up the test orders
 
@@ -590,9 +659,10 @@ Each new shop address, also each new tunnel address, adds a webhook to your sand
 | 7 | The webhook arrives without a return | ☐ | ☐ | |
 | 8 | Two tabs | ☐ | ☐ | |
 | 9 | Refunds | ☐ | ☐ | |
-| 10 | Every shop currency | ☐ | ☐ | ☐ one currency |
-| 11 | The webhook is missed | ☐ | ☐ | |
+| 10 | Find a refund again | ☐ | ☐ | |
+| 11 | Every shop currency | ☐ | ☐ | ☐ one currency |
+| 12 | The webhook is missed | ☐ | ☐ | |
 
 **Everything passed?** Continue with [Go live](../README.md#go-live).
 
-**Something failed?** Find the symptom in [Troubleshooting](../README.md#troubleshooting). Do not go live before tests 1, 4, 7, 8, 9 and 11 pass.
+**Something failed?** Find the symptom in [Troubleshooting](../README.md#troubleshooting). Do not go live before tests 1, 4, 7, 8, 9, 10 and 12 pass.

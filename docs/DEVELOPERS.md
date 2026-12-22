@@ -5,6 +5,7 @@ This file is for the person who builds or maintains the shop. Shop owners need o
 - [Shop duties](#shop-duties)
 - [How it works](#how-it-works)
 - [Data stored on the order](#data-stored-on-the-order)
+- [Refunds](#refunds)
 - [Routes](#routes)
 - [All settings](#all-settings)
 - [Add a language](#add-a-language)
@@ -122,7 +123,64 @@ Payments are in the existing `data` column of the `orders` table. Amounts are in
 | `revolut_attempts` | Each started payment, by Revolut order ID: `token`, `amount`, `currency`, `created_at`, `closed` and `sandbox`. `closed` is `true` when the attempt can no longer pay the order, for example because it was cancelled, failed or fully refunded at Revolut. The shop asks Revolut only about attempts of the environment it uses now |
 | `revolut_payment` | The confirmed payment: `order_id`, `amount`, `currency` and `sandbox` (`true` for pretend money) |
 
-The package protects both keys: if an order is saved with an older copy of `data`, attempts and the confirmed payment are kept.
+The package protects both keys: if an order is saved with an older copy of `data`, attempts and the confirmed payment are kept. Refunds are not in this column.
+
+## Refunds
+
+The code is in `src/Actions/RefundRevolutPayment.php`. Every refund is saved before it is sent, so a refund whose answer is lost is still known.
+
+### Table `revolut_refunds`
+
+`php artisan migrate` creates it.
+
+| Column | Content |
+|---|---|
+| `order_id` | The order. No foreign key: the record stays when the order is deleted for good |
+| `payment_id` | The Revolut order the money goes back from |
+| `refund_id` | The Revolut order of the refund. Empty until Revolut has named it |
+| `idempotency_key` | A UUID. It is sent as `Idempotency-Key` and as `merchant_order_data.reference`, so the refund has this reference at Revolut, not the order UUID |
+| `amount`, `currency` | The amount, in the smallest unit of `currency` |
+| `is_full` | Staff asked for everything that was left |
+| `sandbox` | The environment of the payment |
+| `state` | See below |
+| `reason` | Why the refund failed |
+| `was_unknown` | The result was unknown at first and had to be found out |
+| `sent_at`, `resolved_at` | When it was saved for sending, and when the state stopped being `requested` |
+| `reported_at` | When the log was told that a person has to look for it |
+
+| State | Meaning |
+|---|---|
+| `requested` | Saved, but there is no clear answer. The result is unknown |
+| `processing` | Revolut accepted it and is working on it |
+| `completed` | The money was returned |
+| `failed` | No money was sent |
+
+### Which amount is sent
+
+- The amount from the form is in the shop's main currency. The order total or more means a full refund: everything that is left, but never more than the confirmed amount.
+- For a payment in another currency, only a full refund is possible. It sends everything that is left.
+- "Left" is the payment minus the refunds known to the shop, or minus the refunded amount at Revolut, whichever is higher.
+
+### Unknown results
+
+A timeout, a 5xx, 408 or 409 answer, or an answer the shop cannot read leaves the refund in `requested`. Any other 4xx answer to the first request means `failed`. On a repeat it proves nothing about the first request, so the refund stays `requested`.
+
+The shop looks for such a refund with `GET /api/orders?merchant_order_data_reference=IDEMPOTENCY-KEY` and reads each match again by its ID. It does this in `revolut:reconcile` and before every new refund of the payment. An answer it does not recognise counts as "could not ask", never as "not found".
+
+| Time | What happens |
+|---|---|
+| Up to 24 hours after `sent_at` | If Revolut does not know the refund, staff can repeat it. The same request goes out with the original key. Revolut does not document how long it remembers a key, so the shop does not do this later |
+| 24 to 96 hours | Nothing is sent. The shop only looks |
+| After 96 hours | If Revolut does not know the refund, and reports no more refunded money than the completed refunds explain, it becomes `failed`. Otherwise it stays `requested`, one error is logged and staff are sent to the Merchant dashboard |
+| 24 hours after an unknown refund was found or repeated | The same amount is refused, because staff were told to repeat it. Other amounts work |
+
+While a refund is `requested`, no other refund of that payment is sent. Revolut documents the filter for refunds, but not how soon a new refund appears in the list. [Sandbox test 10](SANDBOX.md#test-10-find-a-refund-again) checks it.
+
+### What `revolut:reconcile` does with refunds
+
+It checks every `requested` and `processing` refund of the environment in use, however old, also when the order is unpaid or deleted. It never sends a refund.
+
+Revolut can send `ORDER_COMPLETED` for the refund itself. The shop has no order with that ID, writes the warning `no matching order` and answers 204. This is harmless.
 
 ## Routes
 
@@ -219,7 +277,7 @@ If files are listed:
 **A pass** ends with a line that contains only `passed`. The numbers change over time:
 
 ```text
-  Tests:    358 passed (1525 assertions)
+  Tests:    395 passed (1691 assertions)
 ```
 
 These tests need no Revolut account, no keys and no internet. They use invented answers from Revolut. They do not replace the [sandbox tests](SANDBOX.md#part-c-run-the-tests).

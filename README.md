@@ -202,11 +202,17 @@ The file contains customer data. Keep it outside the shop folder and delete it w
      - Installing core45/coreshop-revolut (v1.0.0): Extracting archive
    ```
 
-3. Create the package's database table. On a live server Laravel asks you to confirm.
+3. Create the database table for refunds. On a live server Laravel asks you to confirm.
 
    ```bash
    php artisan migrate
    ```
+
+   ```text
+     2026_12_22_100000_create_revolut_refunds_table ................. 0.99ms DONE
+   ```
+
+   **Do not skip this.** Without the table, the admin pages of orders paid with Revolut Pay do not open.
 
 ### Install, step 3: Check the installation
 
@@ -406,7 +412,7 @@ Before you start:
 - [ ] The [sandbox tests](docs/SANDBOX.md#part-c-run-the-tests) have passed.
 - [ ] The privacy policy names Revolut. See [Customer data](#customer-data-sent-to-revolut).
 
-**Is this a new shop that you tested in the sandbox before opening it?** Do [Part D of the sandbox guide](docs/SANDBOX.md#part-d-finish) first. Production keys cannot refund or check sandbox payments. After the change, do not switch this shop back to the sandbox: open payments of real customers could be missed.
+**Is this a new shop that you tested in the sandbox before opening it?** Do [Part D of the sandbox guide](docs/SANDBOX.md#part-d-finish) first. Production keys cannot refund or check sandbox payments. After the change, do not switch this shop back to the sandbox. While it uses the sandbox, it does not check open payments of real customers and cannot refund them.
 
 ### Prepare the live shop
 
@@ -473,7 +479,7 @@ The names of buttons and fields below are the English ones. Your admin panel may
 https://shop.example.com/payment/revolut/pay/ORDER-UUID
 ```
 
-The UUID is the long code of the order. You find it in the order list and on the order page. If the order is old, check the stock first.
+The UUID is the order number, for example `261222-A1B-C2D`. You find it in the order list and on the order page. If the order is old, check the stock first.
 
 ### Where you see a paid order
 
@@ -485,17 +491,16 @@ Open an order with **View**, then the **Payment** tab:
 |---|---|
 | **Gateway Name** | `revolut` |
 | **Gateway Order ID** | The Revolut order ID. Use it to find the payment at Revolut |
-| **Additional Data** | Payment attempts and the confirmed payment. See [Data stored on the order](docs/DEVELOPERS.md#data-stored-on-the-order) |
+| **Additional Data** | Payment attempts and the confirmed payment, but no refunds. See [Data stored on the order](docs/DEVELOPERS.md#data-stored-on-the-order) |
 
 ### Refund a payment
-
-<!-- REFUNDS: update after the redesign -->
 
 Before you start:
 
 - You need permission to edit orders.
+- **Reload the order page before every refund.**
 - The amount is entered in the **smallest currency unit**. `1000` means 10,00.
-- **Partial refunds work only for orders in the shop's main currency.** An order in another currency can only be refunded in full.
+- **Partial refunds work only for payments in the shop's main currency.** A payment in another currency can only be refunded in full.
 - **A refund does not change the order status.** You change it by hand afterwards.
 
 #### Full refund
@@ -503,27 +508,66 @@ Before you start:
 1. Open the order and click **Refund payment**.
 2. Leave the amount as it is. The order total is already filled in. For an order in another currency, this number is in the shop's main currency. Leave it too: the customer gets back everything they paid.
 3. Confirm.
+4. [Read the message](#read-the-message).
 
 #### Partial refund
 
 1. Open the order and click **Refund payment**.
 2. Enter the amount to give back. For 5,00 enter `500`.
 3. Confirm.
+4. [Read the message](#read-the-message).
 
-To return everything that is left, leave the filled-in total as it is. The shop refunds only what remains.
+To return everything that is left after a partial refund, leave the filled-in total as it is. The shop refunds only what remains.
 
-> **Before a second partial refund,** look at the payment in the [Merchant dashboard](https://business.revolut.com/merchant). Check that the first refund is there and that you really want another one.
+> **Every partial refund sends more money.** Before a second one, reload the page and look at the payment in the [Merchant dashboard](https://business.revolut.com/merchant). Check that the first refund is there and that you really want another one. Do this also if your browser showed no message after the first one.
 
 #### Read the message
 
 | Message | Meaning |
 |---|---|
 | **Refund submitted to the payment gateway.** | Revolut accepted the request. The money may still be on its way |
-| **The payment gateway rejected the refund.** | Read the **second line**. It gives the reason. If the result is **unknown**, the money may already be on its way. See [Exceptions](#exceptions-and-what-to-do) |
+| **The payment gateway rejected the refund.** | Do not trust this line alone. **Read the second line.** It says what happened |
+
+Find the second line here. The messages call the Merchant dashboard "the Revolut panel".
+
+| The second line says | What to do |
+|---|---|
+| **Another refund for this order is running now** | Wait a minute, reload the page and try again |
+| **This order has no Revolut Pay payment that can be refunded with the current Revolut keys** | See [Refund button](#refund-button) |
+| **The amount must be higher than zero** | Enter a higher number |
+| **Only a full refund is possible** | The customer paid in another currency. Enter the number from the message |
+| **Only ... of this payment can still be refunded** | Enter the number from the message, or a lower one |
+| **The whole payment is already refunded, or the refund is on its way** | Nothing. There is no money left to refund |
+| **Revolut could not be asked about this payment** | Nothing was sent. Try again later |
+| **Revolut declined the refund**, or **did not accept the refund** | The customer did not get the money. See **Refund failed** in [Exceptions](#exceptions-and-what-to-do) |
+| **The result of the refund ... is unknown** | The money may already be on its way. [Follow these steps](#if-the-result-of-a-refund-is-unknown) |
+| **Reload the page first**, or **it is too late to repeat it safely**, or **The shop could not find out what happened** | An earlier refund is still unknown. [Follow these steps](#if-the-result-of-a-refund-is-unknown) |
+| **The earlier refund ... has reached Revolut, so do not repeat it** | The earlier refund worked. You are finished. If you want to refund the same amount once more, wait until the time in the message. A different amount works at once |
+
+#### If the result of a refund is unknown
+
+This happens when the connection to Revolut breaks during a refund. The shop remembers that refund, and makes no other refund of this payment until the result is known.
+
+**Do not make the refund in the Merchant dashboard, unless the shop tells you to.** The customer could get the money twice.
+
+1. Reload the order page.
+2. **Is the Refund payment button gone?** Revolut has the refund. You are finished.
+3. Click **Refund payment** and enter the number from the message. Do this within 24 hours. The shop first asks Revolut about the earlier refund, so the money is not sent twice.
+4. Read the new message.
+
+**More than 24 hours have passed?** The shop no longer repeats the refund, but it asks Revolut about it every 15 minutes. Wait until the time in the message. That is 4 days (96 hours) after the refund. Then click **Refund payment** again and read the message:
+
+| Result after 4 days | What to do |
+|---|---|
+| **Refund submitted to the payment gateway.** | You are finished. The customer gets the money once |
+| **The earlier refund ... has reached Revolut, so do not repeat it** | You are finished. The earlier refund worked |
+| **The shop could not find out what happened** | Open the payment in the [Merchant dashboard](https://business.revolut.com/merchant). Was the money returned? If not, make the refund there. Make every later refund of this payment there too |
 
 #### Check that the refund is finished
 
 Revolut can need up to 2 days to finish a refund. Open the payment in the [Merchant dashboard](https://business.revolut.com/merchant) and look at the refund there.
+
+A refund can also fail later. The shop checks this every 15 minutes and writes it to the [log](#find-problems).
 
 #### Change the order status
 
@@ -535,7 +579,7 @@ Revolut can need up to 2 days to finish a refund. Open the payment in the [Merch
 
 After a partial refund, keep the current status. Changing the status never sends money. Only the **Refund payment** button does.
 
-> **Do not change Additional Data by hand.** On the Edit page it is an editable field, and saving writes back what was there when the page opened. Always reload the Edit page before you save anything.
+> **Do not change Additional Data by hand.** On the Edit page it is an editable field, but the shop needs its content for refunds.
 
 ### Exceptions and what to do
 
@@ -544,8 +588,8 @@ Your Merchant dashboard is at <https://business.revolut.com/merchant>. The log i
 | Situation | How you notice | What to check | What to do |
 |---|---|---|---|
 | **Refund still processing** | The refund is not finished in the Merchant dashboard | How long ago it was sent | Wait up to 2 days. Do not refund again. Do not set the order to Refunded yet |
-| **Refund failed** | The rejection message, or an error in the log | The reason. `insufficient_funds` means that your Revolut Business account has too little money | Fix the cause, for example add money. Then refund again |
-| **Refund result unknown** | The message says so | The payment in the Merchant dashboard: is the refund there? | Do not refund again before you have checked this |
+| **Refund failed** | The rejection message, or log: `refund failed, the customer did not get the money` | The reason. `insufficient_funds` means that your Revolut Business account has too little money | Fix the cause, for example add money. Then refund again |
+| **Refund result unknown** | The message says so. After 4 days also the log: `the result of a refund is still unknown` | How long ago it was sent | Follow [these steps](#if-the-result-of-a-refund-is-unknown) |
 | **Refund made in the Revolut dashboard** | You made it there | The refunded amount at Revolut | The shop counts it before the next refund, but does not show it on the order. Write a comment in **Order History**. Change the status by hand |
 | **Second payment** for a paid order | Log: `second payment for an already paid order, refund it` | Both payments in the Merchant dashboard | Refund the second payment **in the Revolut dashboard**. The shop button refunds only the first one |
 | **Late payment**: paid after the order was cancelled or refunded, or its stock was released | Log: `late payment recorded as paid, check the order and its stock`. The order is now paid | Is the product still in stock? Did you already tell the customer that the order was cancelled? | Ship it, or refund it in full |
@@ -566,7 +610,7 @@ grep -hE "\.(CRITICAL|ERROR|WARNING): .*Revolut" storage/logs/laravel*.log | tai
 |---|---|
 | `CRITICAL` | Concerns money and needs a person. See [Exceptions](#exceptions-and-what-to-do) |
 | `ERROR` | Often a short connection problem that the next check repairs. Lines about a refund or a late payment always need a person |
-| `WARNING` | `signature verification failed` once is harmless: your own test in [Configure, step 1](#step-1-check-the-shop-address) causes it. If it appears after real payments, the [webhook secret is wrong](#confirmation-of-payments) |
+| `WARNING` | `signature verification failed` once is harmless: your own test in [Configure, step 1](#step-1-check-the-shop-address) causes it. If it appears after real payments, the [webhook secret is wrong](#confirmation-of-payments). `no matching order` is harmless after a refund |
 
 **No output does not prove that all is well.** The shop may write its log somewhere else, or leave out warnings. To find out, do the test in [Configure, step 1](#step-1-check-the-shop-address) and run the command again. If there is no new line with `signature verification failed`, ask your developer where the log is.
 
@@ -640,6 +684,7 @@ Start with [Find problems](#find-problems). The log often names the cause.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
+| **`revolut:reconcile` or the page of a paid order fails, and the error names the table `revolut_refunds`** | The table is missing | Run `php artisan migrate` |
 | **`revolut:webhook` prints `Revolut cannot call ...`** | `APP_URL` is `http`, `localhost`, an IP address, a `.test` or `.local` name, or has an underscore | Set the public `https` address. For a shop on your computer, use a [tunnel](docs/SANDBOX.md#step-6-give-the-shop-a-public-address) |
 | **`revolut:webhook` prints `Revolut secret key is not configured`** | The key is empty, or old settings are cached | Fill in `REVOLUT_SECRET_KEY` and load the settings |
 | **`revolut:webhook` prints `Revolut listWebhooks failed: ...`** | The key is wrong or from the other environment, or the shop cannot reach Revolut | Read the text after the colon. Use the key that matches `REVOLUT_SANDBOX`, then load the settings |
@@ -701,7 +746,22 @@ Checked 2, confirmed 1, failed 1.
 - **Confirmed:** payments that were now recorded.
 - **Failed:** orders that could not be checked, or that need a person. Look in the [log](#find-problems). The next run tries again.
 
-If there was an unfinished refund, lines about refunds come before the last line. The command never charges a customer and never sends a refund.
+If there was an unfinished refund, lines about refunds come before the summary of the payments:
+
+```text
+Order ORDER-UUID: refund of 100,00 PLN is completed.
+Refunds checked 1, completed 1, failed 0.
+Checked 0, confirmed 0, failed 0.
+```
+
+| The refund is | Meaning |
+|---|---|
+| `completed` | The money was returned |
+| `processing` | Revolut is working on it. Wait up to 2 days |
+| `failed` | The customer did not get the money. See [Exceptions](#exceptions-and-what-to-do) |
+| `requested` | The result is still unknown. See [If the result of a refund is unknown](#if-the-result-of-a-refund-is-unknown) |
+
+The command never charges a customer and never sends a refund.
 
 ### Webhook IP addresses
 
@@ -742,7 +802,7 @@ If you only want to stop taking payments, [switch it off](#switch-revolut-pay-of
 4. Delete the `REVOLUT_` lines from `.env`, and `config/revolut.php` if you copied it. Load the settings.
 5. Remove the key in the API Console.
 
-Keep `core45/coreshop-payments-core`: other payment methods need it. Old orders keep their data.
+Keep `core45/coreshop-payments-core`: other payment methods need it. Old orders keep their data, and the table `revolut_refunds` stays in the database.
 
 ### Official Revolut pages
 
