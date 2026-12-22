@@ -6,15 +6,17 @@ namespace Core45\Revolut;
 
 use App\Models\Order;
 use Core45\Payments\AbstractPaymentMethod;
+use Core45\Payments\Contracts\ProcessablePaymentMethodInterface;
 use Core45\Payments\Enums\PaymentMethodId;
 use Core45\Revolut\DTO\RevolutOrder;
 use Core45\Revolut\Exceptions\RevolutApiException;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
 
 /**
  * Revolut Pay, payment method ID 14.
  */
-final class RevolutPaymentMethod extends AbstractPaymentMethod
+final class RevolutPaymentMethod extends AbstractPaymentMethod implements ProcessablePaymentMethodInterface
 {
     /** The value of `orders.payment_gateway_name`. */
     public const string GATEWAY = 'revolut';
@@ -68,6 +70,17 @@ final class RevolutPaymentMethod extends AbstractPaymentMethod
         $currencies = config('revolut.supported_currencies', ['PLN']);
 
         return $currencies;
+    }
+
+    /**
+     * Sends the customer to the payment page of this package. The Revolut order is created
+     * there, when the customer clicks the button.
+     */
+    public function processPayment(Order $order): RedirectResponse
+    {
+        $this->storeOrderSessionId($order);
+
+        return new RedirectResponse(route('revolut.pay', ['order' => $order->uuid]));
     }
 
     /**
