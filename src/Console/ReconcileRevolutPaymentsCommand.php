@@ -7,8 +7,10 @@ namespace Core45\Revolut\Console;
 use App\Models\Order;
 use Core45\Payments\Enums\PaymentMethodId;
 use Core45\Revolut\Actions\ConfirmRevolutPayment;
+use Core45\Revolut\Actions\RefundRevolutPayment;
 use Core45\Revolut\Contracts\RevolutClient;
 use Core45\Revolut\Enums\ConfirmationResult;
+use Core45\Revolut\Enums\RefundState;
 use Core45\Revolut\Enums\RevolutOrderState;
 use Core45\Revolut\Exceptions\RevolutApiException;
 use Core45\Revolut\RevolutPaymentMethod;
@@ -16,7 +18,8 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Asks Revolut about unpaid orders, for webhooks that never arrived.
+ * Asks Revolut about unpaid orders, for webhooks that never arrived, and about refunds that
+ * are not finished. It never sends a refund.
  *
  * It only finds out which attempts are worth confirming or closing. Whether a payment pays
  * an order is decided by ConfirmRevolutPayment alone.
@@ -27,17 +30,85 @@ final class ReconcileRevolutPaymentsCommand extends Command
         {order? : Order uuid}
         {--hours= : Look-back window, default revolut.reconcile_hours}';
 
-    protected $description = 'Confirm unpaid Revolut Pay orders that Revolut reports as paid (missed webhooks)';
+    protected $description = 'Confirm unpaid Revolut Pay orders that Revolut reports as paid (missed webhooks), and follow unfinished refunds';
 
-    public function handle(RevolutClient $client, RevolutPaymentMethod $paymentMethod, ConfirmRevolutPayment $confirmPayment): int
-    {
-        $uuid = $this->argument('order');
-        $this->reconcilePayments(is_string($uuid) && $uuid !== '' ? $uuid : null, $client, $paymentMethod, $confirmPayment);
+    public function handle(
+        RevolutClient $client,
+        RevolutPaymentMethod $paymentMethod,
+        ConfirmRevolutPayment $confirmPayment,
+        RefundRevolutPayment $refundPayment,
+    ): int {
+        $argument = $this->argument('order');
+        $uuid = is_string($argument) && $argument !== '' ? $argument : null;
+
+        $paymentSummary = $this->reconcilePayments($uuid, $client, $paymentMethod, $confirmPayment);
+        $refundSummary = $this->reconcileRefunds($uuid, $refundPayment);
+
+        if ($refundSummary !== null) {
+            $this->info($refundSummary);
+        }
+
+        $this->info($paymentSummary);
 
         return self::SUCCESS;
     }
 
-    private function reconcilePayments(?string $uuid, RevolutClient $client, RevolutPaymentMethod $paymentMethod, ConfirmRevolutPayment $confirmPayment): void
+    /**
+     * No look-back window: a refund can be made long after the order. Orders set back to
+     * unpaid or deleted count too, because Revolut may still be working on their refund.
+     *
+     * @return string|null the summary line, null when there was nothing to check
+     */
+    private function reconcileRefunds(?string $uuid, RefundRevolutPayment $refundPayment): ?string
+    {
+        $query = Order::query()->withTrashed()->whereNotNull('data->revolut_refunds');
+
+        if ($uuid !== null) {
+            $query->where('uuid', $uuid);
+        }
+
+        $checked = 0;
+        $completed = 0;
+        $failed = 0;
+
+        foreach ($query->lazyById() as $order) {
+            $unfinished = $refundPayment->unfinished($order);
+
+            if ($unfinished === []) {
+                continue;
+            }
+
+            $checked += count($unfinished);
+
+            try {
+                $refundPayment->settle($order);
+            } catch (\Throwable $exception) {
+                report($exception);
+                $this->warnAbout($order, 'refund check failed', $exception);
+
+                continue;
+            }
+
+            $saved = $refundPayment->savedRefunds($order);
+
+            foreach ($unfinished as $refund) {
+                $state = ($saved[$refund->key] ?? $refund)->state;
+                $completed += $state === RefundState::Completed ? 1 : 0;
+                $failed += $state === RefundState::Failed ? 1 : 0;
+
+                $this->line(sprintf('Order %s: refund of %s is %s.', $order->uuid, $refund->formattedAmount(), $state->value));
+            }
+        }
+
+        return $checked === 0
+            ? null
+            : sprintf('Refunds checked %d, completed %d, failed %d.', $checked, $completed, $failed);
+    }
+
+    /**
+     * @return string the summary line
+     */
+    private function reconcilePayments(?string $uuid, RevolutClient $client, RevolutPaymentMethod $paymentMethod, ConfirmRevolutPayment $confirmPayment): string
     {
         $hours = $this->option('hours');
         $window = is_numeric($hours) ? (int) $hours : (int) config('revolut.reconcile_hours', 336);
@@ -82,7 +153,7 @@ final class ReconcileRevolutPaymentsCommand extends Command
             $failed += $orderFailed ? 1 : 0;
         }
 
-        $this->info(sprintf('Checked %d, confirmed %d, failed %d.', $checked, $confirmed, $failed));
+        return sprintf('Checked %d, confirmed %d, failed %d.', $checked, $confirmed, $failed);
     }
 
     /**

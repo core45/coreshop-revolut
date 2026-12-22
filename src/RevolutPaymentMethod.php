@@ -7,7 +7,9 @@ namespace Core45\Revolut;
 use App\Models\Order;
 use Core45\Payments\AbstractPaymentMethod;
 use Core45\Payments\Contracts\ProcessablePaymentMethodInterface;
+use Core45\Payments\Contracts\RefundablePaymentMethodInterface;
 use Core45\Payments\Enums\PaymentMethodId;
+use Core45\Revolut\Actions\RefundRevolutPayment;
 use Core45\Revolut\DTO\RevolutOrder;
 use Core45\Revolut\Exceptions\RevolutApiException;
 use Illuminate\Http\RedirectResponse;
@@ -16,7 +18,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * Revolut Pay, payment method ID 14.
  */
-final class RevolutPaymentMethod extends AbstractPaymentMethod implements ProcessablePaymentMethodInterface
+final class RevolutPaymentMethod extends AbstractPaymentMethod implements ProcessablePaymentMethodInterface, RefundablePaymentMethodInterface
 {
     /** The value of `orders.payment_gateway_name`. */
     public const string GATEWAY = 'revolut';
@@ -81,6 +83,21 @@ final class RevolutPaymentMethod extends AbstractPaymentMethod implements Proces
         $this->storeOrderSessionId($order);
 
         return new RedirectResponse(route('revolut.pay', ['order' => $order->uuid]));
+    }
+
+    /**
+     * @throws RevolutApiException with a text for staff, unless Revolut accepted the refund
+     */
+    public function refund(Order $order, int $amount): bool
+    {
+        app(RefundRevolutPayment::class)->handle($order, $amount);
+
+        return true;
+    }
+
+    public function canRefund(Order $order): bool
+    {
+        return app(RefundRevolutPayment::class)->isPossible($order);
     }
 
     /**
