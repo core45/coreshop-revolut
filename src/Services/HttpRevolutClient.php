@@ -45,6 +45,31 @@ final class HttpRevolutClient implements RevolutClient
         return $this->toOrder($this->call('cancelOrder', fn (PendingRequest $request): Response => $request->send('POST', $url)));
     }
 
+    public function findOrders(string $reference): array
+    {
+        if ($reference === '') {
+            throw new RevolutApiException('Revolut order reference is empty');
+        }
+
+        $orders = $this->call(
+            'findOrders',
+            fn (PendingRequest $request): Response => $request->get($this->url('api/orders'), [
+                'merchant_order_data_reference' => $reference,
+            ]),
+        )->json('orders');
+
+        // An unrecognised body must not read as "no such refund": that could send money twice.
+        if (!is_array($orders) || !array_is_list($orders)) {
+            throw new RevolutApiException('Revolut findOrders returned an unexpected response');
+        }
+
+        return array_map(function (mixed $data): RevolutOrder {
+            $order = RevolutOrder::fromResponse(is_array($data) ? $data : []);
+
+            return $order->id !== '' ? $order : throw new RevolutApiException('Revolut returned no order id');
+        }, $orders);
+    }
+
     public function refund(string $orderId, int $amount, string $currency, string $idempotencyKey): RevolutOrder
     {
         if ($amount < 1) {
@@ -57,7 +82,11 @@ final class HttpRevolutClient implements RevolutClient
             'refund',
             fn (PendingRequest $request): Response => $request
                 ->withHeader('Idempotency-Key', $idempotencyKey)
-                ->post($url, ['amount' => $amount, 'currency' => $currency]),
+                ->post($url, [
+                    'amount' => $amount,
+                    'currency' => $currency,
+                    'merchant_order_data' => ['reference' => $idempotencyKey],
+                ]),
         ));
     }
 

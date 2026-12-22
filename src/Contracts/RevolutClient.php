@@ -33,9 +33,20 @@ interface RevolutClient
     public function cancelOrder(string $orderId): RevolutOrder;
 
     /**
+     * Orders and refunds whose merchant reference is $reference. The list leaves out details
+     * such as payments and refunded amounts; use getOrder() for those.
+     *
+     * @return list<RevolutOrder>
+     *
+     * @throws RevolutApiException
+     */
+    public function findOrders(string $reference): array;
+
+    /**
      * Returns the new refund order. A declined refund is not an exception: check isDeclined().
      *
      * @param  int  $amount  in minor units
+     * @param  string  $idempotencyKey  also becomes the merchant reference of the refund
      *
      * @throws RevolutApiException
      */
