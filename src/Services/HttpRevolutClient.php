@@ -63,23 +63,27 @@ final class HttpRevolutClient implements RevolutClient
 
     public function createWebhook(string $url, array $events): RevolutWebhook
     {
-        return $this->toWebhook($this->call(
+        return $this->toWebhook((array) $this->call(
             'createWebhook',
             fn (PendingRequest $request): Response => $request->post($this->url('api/webhooks'), [
                 'url' => $url,
                 'events' => $events,
             ]),
-        ));
+        )->json());
     }
 
     public function listWebhooks(): array
     {
-        $data = $this->call(
+        $response = $this->call(
             'listWebhooks',
             fn (PendingRequest $request): Response => $request->get($this->url('api/webhooks')),
         );
 
-        $webhooks = $data['webhooks'] ?? $data;
+        $webhooks = $response->json('webhooks');
+
+        if ($webhooks === null && str_starts_with(ltrim($response->body()), '[')) {
+            $webhooks = $response->json();
+        }
 
         // An unrecognised body must not read as "nothing registered": that would create duplicates.
         if (!is_array($webhooks) || !array_is_list($webhooks)) {
@@ -93,16 +97,16 @@ final class HttpRevolutClient implements RevolutClient
     {
         $url = $this->url('api/webhooks/'.$this->segment($webhookId));
 
-        return $this->toWebhook($this->call('getWebhook', fn (PendingRequest $request): Response => $request->get($url)));
+        return $this->toWebhook((array) $this->call('getWebhook', fn (PendingRequest $request): Response => $request->get($url))->json());
     }
 
     /**
      * @param  callable(PendingRequest): Response  $send
-     * @return array<mixed>
+     * @return Response a successful response carrying a JSON array or object
      *
      * @throws RevolutApiException
      */
-    private function call(string $context, callable $send): array
+    private function call(string $context, callable $send): Response
     {
         $secretKey = (string) config('revolut.secret_key');
 
@@ -113,7 +117,6 @@ final class HttpRevolutClient implements RevolutClient
         $request = Http::withToken($secretKey)
             ->withHeader('Revolut-Api-Version', (string) config('revolut.api_version'))
             ->acceptJson()
-            ->asJson()
             ->timeout((int) config('revolut.timeout', 10));
 
         try {
@@ -132,9 +135,20 @@ final class HttpRevolutClient implements RevolutClient
             $this->fail($response, $context);
         }
 
-        $data = $response->json();
+        if (!is_array($response->json())) {
+            Log::error('Revolut API error', [
+                'context' => $context,
+                'status' => $response->status(),
+                'message' => 'unexpected response',
+            ]);
 
-        return is_array($data) ? $data : [];
+            throw new RevolutApiException(
+                'Revolut '.$context.' returned an unexpected response',
+                httpStatus: $response->status(),
+            );
+        }
+
+        return $response;
     }
 
     /**
@@ -190,12 +204,9 @@ final class HttpRevolutClient implements RevolutClient
         return rtrim((string) $base, '/').'/'.$path;
     }
 
-    /**
-     * @param  array<mixed>  $data
-     */
-    private function toOrder(array $data): RevolutOrder
+    private function toOrder(Response $response): RevolutOrder
     {
-        $order = RevolutOrder::fromResponse($data);
+        $order = RevolutOrder::fromResponse((array) $response->json());
 
         if ($order->id === '') {
             throw new RevolutApiException('Revolut returned no order id');

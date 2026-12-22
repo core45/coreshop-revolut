@@ -58,12 +58,20 @@ final class RegisterRevolutWebhookCommand extends Command
         $url = (string) (config('revolut.webhook_url') ?: url(RevolutServiceProvider::WEBHOOK_PATH));
 
         if (!$this->isReachableUrl($url)) {
-            $this->error('Revolut cannot call "'.$url.'". Set REVOLUT_WEBHOOK_URL to a public https address: no localhost, no IP address and no underscore in the host name.');
+            $this->error('Revolut cannot call "'.$url.'". Set REVOLUT_WEBHOOK_URL to a public https address: with a public domain name (not localhost, .test, .local or an IP address) and no underscore in it.');
 
             return self::FAILURE;
         }
 
-        $existing = collect($client->listWebhooks())->first(fn (RevolutWebhook $webhook): bool => $webhook->url === $url);
+        $matches = collect($client->listWebhooks())
+            ->filter(fn (RevolutWebhook $webhook): bool => $this->normaliseUrl($webhook->url) === $this->normaliseUrl($url));
+
+        if ($matches->count() > 1) {
+            $this->warn('More than one webhook is registered for this URL: '.$matches->pluck('id')->implode(', ').'. Delete the extra ones in Revolut.');
+        }
+
+        $existing = $matches->first(fn (RevolutWebhook $webhook): bool => in_array(self::EVENT, $webhook->events, true))
+            ?? $matches->first();
 
         if ($existing === null) {
             $webhook = $client->createWebhook($url, [self::EVENT]);
@@ -93,16 +101,38 @@ final class RegisterRevolutWebhookCommand extends Command
 
     private function isReachableUrl(string $url): bool
     {
-        if (parse_url($url, PHP_URL_SCHEME) !== 'https') {
+        if (strtolower((string) parse_url($url, PHP_URL_SCHEME)) !== 'https') {
             return false;
         }
 
-        $host = strtolower(rtrim(trim((string) parse_url($url, PHP_URL_HOST), '[]'), '.'));
+        $host = $this->host($url);
+        $labels = explode('.', $host);
+        $lastLabel = end($labels);
 
-        return $host !== ''
-            && $host !== 'localhost'
-            && !str_ends_with($host, '.localhost')
-            && !str_contains($host, '_')
-            && filter_var($host, FILTER_VALIDATE_IP) === false;
+        // A numeric last label covers IPv4 addresses; IPv6 addresses have no dot or end in one.
+        return count($labels) > 1
+            && !ctype_digit($lastLabel)
+            && !in_array($lastLabel, ['localhost', 'test', 'local'], true)
+            && !str_contains($host, '_');
+    }
+
+    /**
+     * The same address can be written with another case, a trailing dot or the default port.
+     */
+    private function normaliseUrl(string $url): string
+    {
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+        $port = parse_url($url, PHP_URL_PORT);
+        $query = parse_url($url, PHP_URL_QUERY);
+
+        return $scheme.'://'.$this->host($url)
+            .($port === null || $port === ($scheme === 'https' ? 443 : 80) ? '' : ':'.$port)
+            .parse_url($url, PHP_URL_PATH)
+            .($query === null ? '' : '?'.$query);
+    }
+
+    private function host(string $url): string
+    {
+        return strtolower(rtrim(trim((string) parse_url($url, PHP_URL_HOST), '[]'), '.'));
     }
 }
