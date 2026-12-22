@@ -148,6 +148,8 @@ Payments are in the existing `data` column of the `orders` table. Amounts are in
 
 The package protects both keys: if an order is saved with an older copy of `data`, attempts and the confirmed payment are kept. A stored attempt can be closed, but not changed. The protection is complete only for a save inside a transaction. Without one, a change made at the same moment can still be lost. Refunds are not in this column.
 
+**Deleted orders are saved quietly.** When the package closes an attempt of a deleted order, it uses `saveQuietly()`, so observers and other listeners on the order model do not run for that save. Otherwise a listener that gives customers access to paid products could give it back for the deleted order.
+
 ## Refunds
 
 The code is in `src/Actions/RefundRevolutPayment.php`. Every refund is saved before it is sent, so a refund whose answer is lost is still known.
@@ -169,7 +171,7 @@ The code is in `src/Actions/RefundRevolutPayment.php`. Every refund is saved bef
 | `reason` | Why the refund failed |
 | `was_unknown` | The result was unknown at first and had to be found out |
 | `sent_at`, `resolved_at` | When it was saved for sending, and when the state stopped being `requested` |
-| `reported_at` | When the log was told that a person has to look for it. From then on, `updated_at` is the time of the last check |
+| `reported_at` | When the log entry `check it in the Revolut panel` was written. A failed lookup does not set it. From then on, `updated_at` is the time of the last check |
 
 | State | Meaning |
 |---|---|
@@ -201,14 +203,14 @@ A refund that is already saved in another row is passed over. If nothing else is
 |---|---|
 | Up to 24 hours after `sent_at` | If Revolut does not know the refund, staff can repeat it. The same request goes out with the original key. Revolut does not document how long it remembers a key, so the shop does not do this later |
 | 24 to 96 hours | Nothing is sent. The shop only looks |
-| After 96 hours | If Revolut does not know the refund, and reports no more refunded money than the completed refunds explain, it becomes `failed`. Otherwise it stays `requested` and one error is logged. If the lookup works, the entry ends with `check it in the Revolut panel`, and staff are sent to the Merchant dashboard. If the lookup fails, it ends with `repair the lookup, do not refund by hand`, and `error` names the cause |
+| After 96 hours | If Revolut does not know the refund, and reports no more refunded money than the completed refunds explain, it becomes `failed`. Otherwise it stays `requested`. If the lookup works, one error that ends with `check it in the Revolut panel` is logged once, and staff are sent to the Merchant dashboard. If the lookup fails, an error that ends with `repair the lookup, do not refund by hand` is logged at most once a day, and `error` names the cause. After the repair, the first entry can still follow |
 | 24 hours after an unknown refund was found or repeated | The same amount is refused, because staff were told to repeat it. Other amounts work |
 
 While a refund is `requested`, no other refund of that payment is sent. Revolut documents the filter for refunds, but not how soon a new refund appears in the list. [Sandbox test 10](SANDBOX.md#test-10-find-a-refund-again) checks it.
 
 ### What `revolut:reconcile` does with refunds
 
-It checks every `requested` and `processing` refund of the environment in use, however old, also when the order is unpaid or deleted. After `reported_at` is set, it checks that refund only once a day, or when you give the order UUID. It never sends a refund.
+It checks every `requested` and `processing` refund of the environment in use, however old, also when the order is unpaid or deleted. After `reported_at` is set, it checks that refund only once a day, or when you give the order UUID. While the lookup fails and `reported_at` is empty, it checks at every run. It never sends a refund.
 
 Revolut can send `ORDER_COMPLETED` for the refund itself. For a refund made by the shop, the webhook writes the info `a refund made by the shop is completed`. For one made in the Merchant dashboard it writes the warning `no matching order`. It answers 204 both times. The state in the table changes with the next check.
 
