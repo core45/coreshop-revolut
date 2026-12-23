@@ -51,10 +51,7 @@ final class RevolutPayController extends Controller
         $paidOrder = PayableOrder::paid($order);
 
         if ($paidOrder instanceof Order) {
-            return redirect()->to(OrderReturnReference::localizedRoute(
-                (string) config('payments-core.routes.checkout_success', 'front.checkout.payment.success'),
-                $paidOrder,
-            ));
+            return redirect()->to($this->checkoutSuccessUrl($paidOrder));
         }
 
         $notice = $request->query('notice');
@@ -111,7 +108,7 @@ final class RevolutPayController extends Controller
     }
 
     /**
-     * 200 {token} to pay with, 200 {redirect} when the payment is already completed,
+     * 200 {token} to pay with, 200 {redirect} when the order is paid or its payment is completed,
      * 409 while it is in progress or already recorded on the order, 404 when the order cannot be paid, 502 when Revolut
      * cannot be asked.
      */
@@ -122,7 +119,7 @@ final class RevolutPayController extends Controller
         $model = PayableOrder::find($order);
 
         if (!$model instanceof Order) {
-            return $this->notPayable();
+            return $this->notPayable($order);
         }
 
         try {
@@ -132,7 +129,7 @@ final class RevolutPayController extends Controller
         } catch (RevolutApiException|LockTimeoutException $exception) {
             // Paid or cancelled while this request was running.
             if (!PayableOrder::find($order) instanceof Order) {
-                return $this->notPayable();
+                return $this->notPayable($order);
             }
 
             report($exception);
@@ -151,9 +148,26 @@ final class RevolutPayController extends Controller
         };
     }
 
-    private function notPayable(): JsonResponse
+    /**
+     * An order paid in another tab leads to its confirmation, like opening the page again does.
+     */
+    private function notPayable(string $uuid): JsonResponse
     {
+        $paidOrder = PayableOrder::paid($uuid);
+
+        if ($paidOrder instanceof Order) {
+            return response()->json(['redirect' => $this->checkoutSuccessUrl($paidOrder)]);
+        }
+
         return response()->json(['message' => __('revolut::messages.pay.not_payable')], 404);
+    }
+
+    private function checkoutSuccessUrl(Order $order): string
+    {
+        return OrderReturnReference::localizedRoute(
+            (string) config('payments-core.routes.checkout_success', 'front.checkout.payment.success'),
+            $order,
+        );
     }
 
     /**
