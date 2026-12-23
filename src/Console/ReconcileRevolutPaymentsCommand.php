@@ -17,6 +17,7 @@ use Core45\Revolut\Exceptions\RevolutApiException;
 use Core45\Revolut\Models\RevolutRefund;
 use Core45\Revolut\RevolutPaymentMethod;
 use Core45\Revolut\RevolutServiceProvider;
+use Core45\Revolut\Support\PaymentReview;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
@@ -236,6 +237,7 @@ final class ReconcileRevolutPaymentsCommand extends Command
         ConfirmRevolutPayment $confirmPayment,
     ): ConfirmationResult {
         $rejectionKey = $this->rejectionKey($order, $attemptId);
+        $earlierReview = PaymentReview::storedOn($order);
 
         try {
             if ($order->trashed() && $this->isStillPaid($client->getOrder($attemptId), $attemptId)) {
@@ -272,7 +274,9 @@ final class ReconcileRevolutPaymentsCommand extends Command
         }
 
         if ($result === ConfirmationResult::Confirmed) {
-            $this->line(sprintf('Order %s confirmed (%s).', $order->uuid, $attemptId));
+            PaymentReview::reasonSince($earlierReview, $order) === null
+                ? $this->line(sprintf('Order %s confirmed (%s).', $order->uuid, $attemptId))
+                : $this->warn(sprintf('Order %s paid too late, held for review (%s).', $order->uuid, $attemptId));
         }
 
         return $result;

@@ -9,7 +9,7 @@ namespace Core45\Revolut\Enums;
  */
 enum ConfirmationResult
 {
-    /** The payment was recorded now. */
+    /** The payment was recorded now, also when it was late and its order is held for review. */
     case Confirmed;
 
     /**

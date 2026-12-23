@@ -51,7 +51,7 @@ When an order is paid, Revolut sends a message to your shop. This message is cal
 **Requirements:**
 
 - a Coreshop shop on PHP 8.4 or newer and Laravel 13. The package does not work in other Laravel shops;
-- `core45/coreshop-payments-core` 1.2 or newer;
+- `core45/coreshop-payments-core` 1.4 or newer;
 - a public `https` address, so that Revolut can reach the shop;
 - someone who can run commands in the shop folder and edit its `.env` file. If that is not you, give this guide to your developer or hosting company.
 
@@ -191,7 +191,7 @@ The file contains customer data. Keep it outside the shop folder and delete it w
 2. Install:
 
    ```bash
-   composer require core45/coreshop-payments-core:^1.2 core45/coreshop-revolut:^1.0
+   composer require core45/coreshop-payments-core:^1.4 core45/coreshop-revolut:^1.0
    ```
 
    The output contains a line like this:
@@ -388,7 +388,7 @@ If a webhook cannot be delivered, Revolut tries only 3 more times, 10 minutes ap
 
 ### Optional: Shorten the time to pay
 
-By default a customer has **30 minutes** to finish a payment, but a Coreshop shop holds the stock for only **15 minutes**. A slow customer can therefore pay for a product that someone else has bought in the meantime. If you sell goods with little stock, set 15 minutes here too:
+By default a customer has **30 minutes** to finish a payment, but a Coreshop shop holds the stock for only **15 minutes**. A slow customer can therefore pay after the stock was given back. The shop then holds the order until you decide about it, see **Late payment** in [Exceptions](#exceptions-and-what-to-do). If you sell goods with little stock, set 15 minutes here too:
 
 1. Copy the config file into the shop:
 
@@ -599,7 +599,7 @@ Your Merchant dashboard is at <https://business.revolut.com/merchant>. The log i
 | **Order marked paid in another way**, and then a Revolut payment arrives. For example: someone used the **Paid** switch, or the customer also paid with another method | Log: `payment completed for an order that was marked paid in another way` | Is it the same money? Look for a second payment in the Merchant dashboard, at the other payment provider and in your bank account | Paid twice: refund the Revolut payment **in the Revolut dashboard**. Paid once: do not refund |
 | **Payment method changed** on an unpaid order after the customer opened Revolut | The order is paid. **Gateway Name** is `revolut`, but the payment method is another one | The payment in the Merchant dashboard | Handle the order as paid. To refund, use the Revolut dashboard: the shop button follows the payment method of the order |
 | **Order changed during the payment** | Log: `the order changed while its payment was being recorded, compare the amounts`. The order is paid | `order_amount` and `paid_amount` in the log entry | Refund the difference, or ask the customer for the rest |
-| **Late payment**: paid after the order was cancelled or refunded, or its stock was released | Log: `late payment recorded as paid, check the order and its stock`. The order is now paid | Is the product still in stock? Did you already tell the customer that the order was cancelled? | Ship it, or refund it in full |
+| **Late payment**: paid after the order was cancelled or refunded, or its stock was released | Log: `late payment held for review, accept or refund the order`. The order is paid and its status is **Needs review**. No stock was taken | Is the product still in stock? Did you already tell the customer that the order was cancelled? | Open the order in the admin panel. Accept it, so that its stock is taken and it can be shipped, or refuse it and refund it in full |
 | **Payment for a deleted order** | Log: `payment completed for a deleted order` | The order. The order list has a filter for deleted records | Restore the order. The next check, within 15 minutes, records the payment. `php artisan revolut:reconcile ORDER-UUID` does it at once, and is needed if the payment was started more than 14 days ago. Or leave the order deleted and refund in the Revolut dashboard |
 | **Payment does not match the order** | Log: `completed payment does not match the order, not marked paid`. The order stays unpaid | The amounts and `failed_check` in the log entry. Was the order changed after the customer started to pay? | Do not mark the order as paid. Refund in the Revolut dashboard and ask the customer to order again |
 | **Payment attempt is missing on the order** | Log: `payment completed for an attempt that is no longer recorded` | The payment in the Merchant dashboard | Refund in the Revolut dashboard, or ask your developer to repair the order |
@@ -666,6 +666,7 @@ Start with [Find problems](#find-problems). The log often names the cause.
    | Output | Meaning |
    |---|---|
    | `confirmed 1` | The order is now paid. The webhook was missed. Use the table below to find out why |
+   | `paid too late, held for review` | The payment is recorded, but the order waits for your decision. See **Late payment** in [Exceptions](#exceptions-and-what-to-do) |
    | `needs a person, see the log` | The payment does not match the order, or the order was already paid. See [Exceptions](#exceptions-and-what-to-do) |
    | `payment check failed` | The shop could not ask Revolut. The reason is in the same line |
    | `Checked 0` | The shop found no open payment to ask about. The payment is already recorded, is closed, or was made with the keys of the other environment. Reload the order. If it is still unpaid and the dashboard shows a completed payment, send the order UUID and the Revolut order ID to your developer |
@@ -755,7 +756,7 @@ Checked 2, confirmed 1, failed 1.
 ```
 
 - **Checked:** orders with an open payment, also orders that are already paid, deleted or moved to another payment method. `0` is normal when nobody is paying.
-- **Confirmed:** payments that were now recorded.
+- **Confirmed:** payments that were now recorded. A late payment counts too; its line says `paid too late, held for review`.
 - **Failed:** orders that could not be checked, or that need a person, for example because of a second payment or a payment for a deleted order. Look in the [log](#find-problems). The next run tries again.
 
 If there was an unfinished refund, lines about refunds come before the summary of the payments:

@@ -6,13 +6,14 @@ namespace Core45\Revolut\Actions;
 
 use App\Models\Order;
 use Core45\Payments\Actions\MarkOrderAsPaid;
+use Core45\Payments\Enums\LatePaymentReason;
 use Core45\Revolut\Contracts\RevolutClient;
 use Core45\Revolut\DTO\RevolutOrder;
 use Core45\Revolut\Enums\ConfirmationResult;
 use Core45\Revolut\Enums\RevolutOrderState;
 use Core45\Revolut\Exceptions\RevolutApiException;
 use Core45\Revolut\RevolutPaymentMethod;
-use Core45\Revolut\Support\LatePaymentCondition;
+use Core45\Revolut\Support\PaymentReview;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
@@ -21,8 +22,8 @@ use Illuminate\Support\Facades\Log;
  * return page and the reconcile command all go through it.
  *
  * What it decides on comes from the Merchant API and the order row, never from the caller.
- * The amount, currency and late-payment checks read a refreshed row, not a locked one; only
- * the "already paid" check inside MarkOrderAsPaid holds the lock. An order edited in between
+ * The amount and currency checks read a refreshed row, not a locked one; only the "already paid"
+ * and late-payment checks inside MarkOrderAsPaid hold the lock. An order edited in between
  * stays paid and is reported. Never call this inside a transaction: MarkOrderAsPaid sends its
  * event after its own commit.
  *
@@ -108,8 +109,7 @@ final readonly class ConfirmRevolutPayment
      */
     private function confirm(Order $order, RevolutOrder $remote, array $attempt, bool $repeatReport): ConfirmationResult
     {
-        // Read before handle(), which marks the model paid; reported only once it records.
-        $latePaymentCondition = LatePaymentCondition::for($order);
+        $earlierReview = PaymentReview::storedOn($order);
 
         try {
             $confirmed = $this->markOrderAsPaid->handle($order, RevolutPaymentMethod::GATEWAY, [
@@ -130,7 +130,7 @@ final readonly class ConfirmRevolutPayment
                 $order->refresh();
 
                 if ($order->paid && self::recordedOrderId($order) === $remote->id) {
-                    $this->logLatePayment($order, $remote, $latePaymentCondition);
+                    $this->logHeldPayment($order, $remote, PaymentReview::reasonSince($earlierReview, $order));
                     $this->logChangedOrder($order, $remote);
                 }
             } catch (\Throwable $refreshException) {
@@ -150,7 +150,7 @@ final readonly class ConfirmRevolutPayment
 
         Log::info('Revolut: payment accepted', $this->context($order, $remote));
 
-        $this->logLatePayment($order, $remote, $latePaymentCondition);
+        $this->logHeldPayment($order, $remote, PaymentReview::reasonSince($earlierReview, $order));
         $this->logChangedOrder($order, $remote);
 
         return ConfirmationResult::Confirmed;
@@ -176,15 +176,15 @@ final readonly class ConfirmRevolutPayment
     }
 
     /**
-     * The money has been taken, so a late payment stays recorded, but someone has to look at
-     * the order and its stock.
+     * The money has been taken, so a late payment is recorded too, but its order is not
+     * fulfilled until staff decide.
      */
-    private function logLatePayment(Order $order, RevolutOrder $remote, ?string $condition): void
+    private function logHeldPayment(Order $order, RevolutOrder $remote, ?LatePaymentReason $heldFor): void
     {
-        if ($condition !== null) {
-            Log::error('Revolut: late payment recorded as paid, check the order and its stock', [
+        if ($heldFor instanceof LatePaymentReason) {
+            Log::error('Revolut: late payment held for review, accept or refund the order', [
                 ...$this->context($order, $remote),
-                'condition' => $condition,
+                'condition' => $heldFor->value,
             ]);
         }
     }

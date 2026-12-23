@@ -129,6 +129,16 @@ If check 3, 4 or 5 fails, or the order was deleted, a critical log entry names i
 
 "Once" is remembered in the cache for 30 days, so clearing the cache can repeat an entry.
 
+**Late payments** are recorded, but they fulfil nothing. `MarkOrderAsPaid` in `core45/coreshop-payments-core` decides what is late, sets the order to `NEEDS_REVIEW` and takes no stock. This package only reports it, once: the error `late payment held for review, accept or refund the order`. Its `condition` is the reason stored in `orders.data`, under `payment_review.reason`:
+
+| `condition` | Meaning |
+|---|---|
+| `order_cancelled` | The order was cancelled before the payment arrived |
+| `order_refunded` | The order was refunded before the payment arrived |
+| `stock_reservation_released` | The shop reserves stock, the order no longer has a reservation, and at least one of its products takes stock |
+
+The reason stays on the order after staff decide. It is not logged for a later payment of the same order that arrives on time. `revolut:reconcile` counts a held payment as confirmed and prints `paid too late, held for review`. If the `OrderStatus` of the shop has no `NEEDS_REVIEW` case, the core confirms a late payment as usual and logs an error of its own.
+
 An unpaid order that was moved to another payment method can still be paid by its open Revolut attempt. It keeps the other payment method, and its refund button follows that method.
 
 **The missed-payment check** (`revolut:reconcile`) looks at orders with an open attempt of the environment in use, also when they are paid, deleted or moved to another payment method. The time limit counts from the start of the attempt. The recorded payment of an order is not checked again.
