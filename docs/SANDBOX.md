@@ -202,15 +202,13 @@ Then run `php artisan config:clear`.
 
 6. Open the `https://...trycloudflare.com` address in your browser.
 
-<!-- VERIFY: full tunnel route with php artisan serve, APP_URL and TRUSTED_PROXIES, including https return links -->
-
 **You should see** your shop. From now on, **always use this address**, not the old local one.
 
 | Problem | Fix |
 |---|---|
-| The page has no styling | Stop `npm run dev` if it is running. Run `npm run build` once |
+| The page has no styling, or it never finishes loading | Stop `npm run dev` if it is running. Run `npm run build` once |
 | An error page from Cloudflare | Check that `php artisan serve` is still running in the first window |
-| "Site not found" right after the start | Wait a minute and reload. If it still fails after a few minutes, stop the tunnel and start it again: you get a new address |
+| "Site not found" right after the start | The new address is not known everywhere yet. This usually takes a minute, but it took 8 minutes in one of our tests. Wait and reload |
 
 **The address changes every time you start the tunnel.** After a restart, repeat points 4 and 5 and then step 7. You get a new webhook secret too.
 
@@ -288,6 +286,7 @@ Leave this page open. You will use this order in test 1.
 - Use your own email address in test orders. If the test shop sends emails, they come to you.
 - Write down the number of every test order. You need the list in [Part D](#part-d-finish).
 - A payment in PLN is usually confirmed within seconds. In our tests, payments in EUR and USD took 3 to 4 minutes. Until then the shop says "We are confirming your payment".
+- Now and then the sandbox leaves a payment or a refund in `processing` for much longer, in our tests for more than 45 minutes. This is not a fault of your shop. Continue with the next test and run `php artisan revolut:reconcile` later.
 - For success tests, avoid order totals from 10.01 to 10.05. Some of them trigger a planned decline.
 - "Paid status" below means **Processing** for an order with goods to ship, and **Completed** for digital goods only.
 
