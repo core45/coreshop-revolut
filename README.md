@@ -37,7 +37,7 @@ The customer chooses Revolut Pay at checkout and lands on a payment page in your
 
 When an order is paid, Revolut sends a message to your shop. This message is called a **webhook**. The shop then asks Revolut whether the money really arrived, and only then marks the order as paid. Card numbers never reach your shop.
 
-<!-- SCREENSHOT: docs/images/payment-page.png -->
+![Payment page of the shop with the order number, the amount and the Revolut Pay button](docs/images/payment-page.png)
 
 | Included | Not included |
 |---|---|

@@ -279,6 +279,7 @@ Leave this page open. You will use this order in test 1.
 
 - Use your own email address in test orders. If the test shop sends emails, they come to you.
 - Write down the number of every test order. You need the list in [Part D](#part-d-finish).
+- A payment in PLN is usually confirmed within seconds. In our tests, payments in EUR and USD took 3 to 4 minutes. Until then the shop says "We are confirming your payment".
 - For success tests, avoid order totals from 10.01 to 10.05. Some of them trigger a planned decline.
 - "Paid status" below means **Processing** for an order with goods to ship, and **Completed** for digital goods only.
 
@@ -307,9 +308,10 @@ Do the tests in this order. The steps for each one are below the table. The last
 
 1. On the payment page, click the Revolut Pay button.
 2. Choose **Checkout as a guest**.
-3. Enter card `4929420573595709`, CVV `123` and a future date.
+3. Enter card `4929420573595709`, a future date, CVV `123` and any postcode.
 4. Enter an invented first name and last name, and an email address.
-5. Confirm the payment.
+5. Switch **off** the option **Securely save my card information**. It is on by default, and it belongs to test 2.
+6. Click the **Pay** button.
 
 **Expected:** the shop shows the order confirmation page. The order is paid. The request log shows a request to `/payment/revolut/webhook`.
 
@@ -325,7 +327,7 @@ This creates a pretend Revolut customer. You need it for tests 3 and 6.
 2. Choose **Checkout as a guest**.
 3. Enter card `4929420573595709`, any CVV and a future date.
 4. Enter an invented first name, last name and email address.
-5. Switch on the option to save the card.
+5. Leave the option **Securely save my card information** switched on.
 6. Click the button that starts with **Save card and pay**.
 7. Enter an invented phone number that nobody has used before. **Write it down.**
 8. Click **Send verification code**. No SMS arrives.
@@ -353,20 +355,18 @@ If the number is refused, somebody has already used it. Try another one.
 1. Place a new order and click the Revolut Pay button.
 2. Choose **Checkout as a guest**.
 3. Pay with card `4929573638125985`. It has no money.
-4. Look at the message. It appears either in the Revolut window or on the payment page of the shop.
+4. Look at the messages. The Revolut window shows the reason for a few seconds, for example "Insufficient funds". Then it closes, and the payment page of the shop says "The payment was not completed. You can try again."
 5. In the admin panel, check that the order is **not** paid.
 6. Go back to the payment page if you are not there, click the button again and pay with `4929420573595709`.
 
-**Expected:** the first try fails and the second succeeds. The order is paid **once**. If the decline brings you back to the shop, the payment page says "The payment was not completed. You can try again."
-
-<!-- VERIFY: where the decline message appears -->
+**Expected:** the first try fails and the second succeeds. The order is paid **once**.
 
 ### Test 5: The customer cancels
 
 1. Place a new order and click the Revolut Pay button.
 2. Close the Revolut window, or use its cancel or back button. Do not pay.
 
-   **Expected:** you are back on the payment page of the shop, and the button is still there. If Revolut sent you back, the page also says "You cancelled the payment. You can try again." In the admin panel the order is not paid and its status is **Pending**.
+   **Expected:** you are back on the payment page of the shop, and the button is still there. The page also says "You cancelled the payment. You can try again." In the admin panel the order is not paid and its status is **Pending**.
 
 3. Click the button again and pay with `4929420573595709`.
 
@@ -497,9 +497,7 @@ If the connection breaks during a refund, the shop asks Revolut whether the refu
      -H "Revolut-Api-Version: 2026-10-06"
    ```
 
-   **Expected:** one order with `"type": "refund"`, `"amount": 500` and your reference. It should also have a `related_order_id`: the ID of the payment. The shop needs it to recognise the refund. If the list is empty, repeat the command every minute, and write down how long it took.
-
-   <!-- VERIFY: the list returns refunds by their reference with related_order_id, and how soon after the refund -->
+   **Expected:** one order with `"type": "refund"`, `"amount": 500` and your reference. It should also have a `related_order_id`: the ID of the payment. The shop needs it to recognise the refund. In our tests the refund was in the list within a second.
 
 5. Make the shop forget the answer, as if the connection had broken:
 
@@ -518,6 +516,8 @@ If the connection breaks during a refund, the shop asks Revolut whether the refu
    Refunds checked 1, completed 1, failed 0.
    Checked 0, confirmed 0, failed 0.
    ```
+
+   If Revolut is still working on the refund, the first line ends with `is processing` and the second line says `completed 0`. That is fine too: the shop has found the refund again.
 
    **Expected:** the refund is `completed` or `processing`. `requested` or `refund check failed` means that the shop did not find it. If only the last line appears, the scheduler was faster and has already found it. That is fine.
 
