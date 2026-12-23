@@ -136,7 +136,15 @@ Revolut must be able to send webhooks to your shop. It cannot reach an address t
 
 **Is your test shop on your own computer?** Use a tunnel. A tunnel gives your computer a temporary public address. This example uses Cloudflare's free tunnel, which needs no account.
 
-> While the tunnel runs, anyone who knows the address can open your test shop, including its admin login. Use test data only, and stop the tunnel when you finish.
+> While the tunnel runs, anyone who knows the address can open your test shop, including its admin login and every file in its `public` folder. Use test data only, and stop the tunnel when you finish.
+
+**Before you start the tunnel,** switch off detailed error pages. They can show passwords and keys from your `.env` file to strangers. In `.env`, set:
+
+```dotenv
+APP_DEBUG=false
+```
+
+Then run `php artisan config:clear`.
 
 1. Install the tunnel program. On a Mac with Homebrew:
 
@@ -202,7 +210,7 @@ Revolut must be able to send webhooks to your shop. It cannot reach an address t
 |---|---|
 | The page has no styling | Stop `npm run dev` if it is running. Run `npm run build` once |
 | An error page from Cloudflare | Check that `php artisan serve` is still running in the first window |
-| "Site not found" right after the start | Wait a minute and reload |
+| "Site not found" right after the start | Wait a minute and reload. If it still fails after a few minutes, stop the tunnel and start it again: you get a new address |
 
 **The address changes every time you start the tunnel.** After a restart, repeat points 4 and 5 and then step 7. You get a new webhook secret too.
 
@@ -614,7 +622,7 @@ Do this first, before you cancel orders or change to production keys. Production
 
 1. In `.env`, set `REVOLUT_ENABLED=false`.
 2. If you used a tunnel, set `APP_URL` and `TRUSTED_PROXIES` back to their old values. They are in `.env.backup`. If `TRUSTED_PROXIES` is not in that file, delete the line from `.env`.
-3. If you changed `APP_ENV`, put the old value back.
+3. If you changed `APP_ENV` or `APP_DEBUG`, put the old values back. Stop the tunnel (point 5) before you switch `APP_DEBUG` on again.
 4. Run `php artisan config:clear`.
 5. If you used a tunnel, stop it and `php artisan serve` with `Ctrl+C` in their windows.
 6. Delete `.env.backup` when you no longer need it. It contains secrets.
