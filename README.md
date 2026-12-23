@@ -644,6 +644,7 @@ Start with [Find problems](#find-problems). The log often names the cause.
 | | The key lacks a permission. The log shows status 403 | Create a key with the [right permissions](#production-keys) |
 | | The shop cannot reach Revolut. The log shows a connection error | Ask your hosting company to allow outgoing `https` to `merchant.revolut.com` (sandbox: `sandbox-merchant.revolut.com`) |
 | | More than 20 clicks in one minute | Wait a minute |
+| **The Revolut window says "Missing persistent Revolut Pay token"** | Revolut's own sign-in data is missing in the browser. We saw it in the sandbox, in the first payment after a card was saved | Close the window and click the button again |
 | **"This page has expired"** | The page was open too long | Reload it |
 | **"This order can no longer be paid here"** | The order was cancelled or refunded, or Revolut Pay was switched off | Open the order in the admin panel |
 | **"We already have a payment for this order"** | The payment does not match the order, or staff set the order back to unpaid | See the last rows of [Exceptions](#exceptions-and-what-to-do) |

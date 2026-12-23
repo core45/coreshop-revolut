@@ -309,7 +309,7 @@ Do the tests in this order. The steps for each one are below the table. The last
 | 11 | [Every currency](#test-11-every-shop-currency) | Order confirmation page, correct currency | Paid: green tick, for each order | One completed payment in each currency |
 | 12 | [Missed webhook](#test-12-the-webhook-is-missed) | The return page does not load | Not paid, then paid after the command | One completed payment |
 
-<!-- VERIFY: wording of states in the sandbox Merchant dashboard for payments and refunds -->
+The dashboard may use other words for these states. What counts is the number of payments and their amounts.
 
 ### Test 1: First successful payment
 
@@ -336,7 +336,7 @@ This creates a pretend Revolut customer. You need it for tests 3 and 6.
 4. Enter an invented first name, last name and email address.
 5. Leave the option **Securely save my card information** switched on.
 6. Click the button that starts with **Save card and pay**.
-7. Enter an invented phone number that nobody has used before. **Write it down.**
+7. Choose the country and enter an invented phone number that nobody has used before. **Write it down.** Numbers from `+1 201 555 0100` to `+1 201 555 0199` are reserved for invented use, and one of them worked in our test. Switch off the marketing option if you do not want it.
 8. Click **Send verification code**. No SMS arrives.
 9. Click the **Fill with** button, top right. It enters the code for you.
 10. Finish the payment.
@@ -345,10 +345,12 @@ This creates a pretend Revolut customer. You need it for tests 3 and 6.
 
 If the number is refused, somebody has already used it. Try another one.
 
+The number must look like a real one. In our test, this step accepted a number from the reserved British range `07700 900...`, but the sign-in in test 3 then refused it.
+
 ### Test 3: Pay from a Revolut account
 
 1. Place a new order and click the Revolut Pay button.
-2. Enter the phone number from test 2 and click **Continue**.
+2. Click **continue in browser**, enter the phone number from test 2 and click **Continue**. If Revolut shows a picture puzzle, solve it.
 3. Enter the passcode `124455`.
 4. Click **Autofill code**.
 5. Under **Pay with**, check that **Revolut account** is selected.
@@ -356,6 +358,10 @@ If the number is refused, somebody has already used it. Try another one.
 7. If you see a request to approve, click **Approve**.
 
 **Expected:** the order is paid. There is no test version of the Revolut phone app, so everything happens in the browser.
+
+The test account is in GBP, so the button may show the amount in pounds. The payment is still recorded in the currency of the order.
+
+**Does the Revolut window say "Missing persistent Revolut Pay token"?** Close it and click the Revolut Pay button again. We saw this twice, each time in the first payment after a card was saved in test 2. The message comes from Revolut's own window, and the second click worked.
 
 ### Test 4: Declined card, then retry
 
@@ -383,7 +389,7 @@ If you closed the whole tab, open the payment page again. Its address is your sh
 
 ### Test 6: Declined account payment
 
-Revolut declines account payments with certain amounts on purpose. **Revolut documents these amounts for GBP only.** In other currencies the payment may simply succeed. That is not a fault of your shop.
+Revolut declines account payments with certain amounts on purpose. **Revolut documents these amounts for GBP only.** In other currencies the payment may simply succeed: in our test, an order of 10.02 PLN was paid. That is not a fault of your shop.
 
 | Order total | Revolut declines it because of |
 |---|---|
@@ -393,11 +399,9 @@ Revolut declines account payments with certain amounts on purpose. **Revolut doc
 | 10.04 | Withdrawal limit reached |
 | 10.05 | Refused by the bank |
 
-<!-- VERIFY: what these amounts do in PLN and EUR -->
-
 1. In the admin panel, set the price of a test product so that the **whole order**, with delivery, costs exactly 10.02. A digital product without delivery is easiest.
 2. Order it and click the Revolut Pay button.
-3. Sign in with the phone number from test 2, as in test 3.
+3. Sign in with the phone number from test 2, as in test 3. Revolut may remember you and skip this step.
 4. Pay with **Revolut account**, not with a card.
 
 **Expected in GBP:** the payment is refused. The order is not paid, and the customer can try again.
