@@ -385,7 +385,7 @@ The test account is in GBP, so the button may show the amount in pounds. The pay
 
 **Expected:** the order is paid.
 
-If you closed the whole tab, open the payment page again. Its address is your shop address followed by `/payment/revolut/pay/` and the order number, for example `261223-NRF-TTD`. The order number is in the order list of the admin panel.
+If you closed the whole tab, open the payment page again from the history of your browser, or print its address with the command in [What the customer sees](../README.md#what-the-customer-sees). The command needs the order number, for example `261223-NRF-TTD`. It is in the order list of the admin panel.
 
 ### Test 6: Declined account payment
 
@@ -426,7 +426,7 @@ If you closed the tab too early, there is no payment in the Merchant dashboard. 
 
 A customer could open the payment page twice and pay twice. The shop must prevent this.
 
-1. Place a new order. Copy the address of the payment page.
+1. Place a new order. Copy the whole address of the payment page.
 2. Open the same address in a second tab. You see the same page twice.
 3. In the **first** tab, click the button and pay with `4929420573595709`.
 4. In the **second** tab, click the button without reloading the page.
@@ -563,7 +563,7 @@ Then refund one order in a **foreign** currency:
 
 Sometimes a webhook is lost, for example when the server is down. The shop must find the payment later. In this test you make the shop unreachable on purpose. Do it last.
 
-1. Place a new order. Write down its order number. It is also the last part of the payment page address.
+1. Place a new order. Write down its order number. The payment page shows it.
 2. Click the Revolut Pay button and fill in card `4929420573595709`, but **do not confirm yet**.
 3. Make the shop unreachable:
 

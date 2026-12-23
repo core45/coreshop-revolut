@@ -218,11 +218,13 @@ Revolut can send `ORDER_COMPLETED` for the refund itself. For a refund made by t
 
 | Method and path | Name | Purpose |
 |---|---|---|
-| `GET payment/revolut/pay/{order}` | `revolut.pay` | Payment page. `{order}` is the order UUID. At most 30 requests a minute from one visitor |
-| `POST payment/revolut/pay/{order}/attempt` | `revolut.attempt` | Starts a payment when the button is clicked. At most 20 requests a minute from one visitor |
+| `GET payment/revolut/pay/{order}` | `revolut.pay` | Payment page. `{order}` is the order UUID. Needs the signed reference of the order. At most 30 requests a minute from one visitor |
+| `POST payment/revolut/pay/{order}/attempt` | `revolut.attempt` | Starts a payment when the button is clicked. Needs the signed reference of the order. At most 20 requests a minute from one visitor |
 | `GET payment/revolut/success` | `revolut.return.success` | Return after a payment. Both return pages together: at most 30 requests a minute from one visitor |
 | `GET payment/revolut/failure` | `revolut.return.failure` | Return after a failed or cancelled payment |
 | `POST payment/revolut/webhook` | `revolut.webhook` | Receives the webhooks from Revolut. No limit |
+
+The signed reference is the query parameters `order` and `order_signature` of `OrderReturnReference` in `core45/coreshop-payments-core`. Build links to the first two routes with `Core45\Revolut\Support\PaymentPageLink::to('revolut.pay', $order)`, not with `route()` alone. Without a valid reference for the order in the path, both routes answer as for an unknown order.
 
 Answers of the webhook:
 

@@ -13,6 +13,7 @@ use Core45\Revolut\Exceptions\PaymentAlreadyRecordedException;
 use Core45\Revolut\Exceptions\RevolutApiException;
 use Core45\Revolut\RevolutPaymentMethod;
 use Core45\Revolut\Support\PayableOrder;
+use Core45\Revolut\Support\PaymentPageLink;
 use Core45\Revolut\Support\RevolutApi;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
@@ -25,7 +26,8 @@ use Mcamara\LaravelLocalization\Facades\LaravelLocalization;
 /**
  * The page with the Revolut Pay button, and the endpoint the button calls.
  *
- * The Revolut order is created on the click, not when the page opens.
+ * The Revolut order is created on the click, not when the page opens. Both answer a request
+ * without the signed reference of the order like one for an unknown order.
  */
 final class RevolutPayController extends Controller
 {
@@ -48,6 +50,10 @@ final class RevolutPayController extends Controller
 
     public function show(Request $request, RevolutPaymentMethod $paymentMethod, string $order): Response|RedirectResponse
     {
+        if (!PaymentPageLink::isValid($request, $order)) {
+            return $this->toCheckoutFailed(null);
+        }
+
         $paidOrder = PayableOrder::paid($order);
 
         if ($paidOrder instanceof Order) {
@@ -100,7 +106,7 @@ final class RevolutPayController extends Controller
             'locale' => in_array($locale, self::SDK_LOCALES, true) ? $locale : 'auto',
             'amount' => $amount,
             'currency' => $currency,
-            'attemptUrl' => route('revolut.attempt', ['order' => $model->uuid]),
+            'attemptUrl' => PaymentPageLink::to('revolut.attempt', $model),
             'successUrl' => OrderReturnReference::appendTo(route('revolut.return.success'), $model),
             'failureUrl' => OrderReturnReference::appendTo(route('revolut.return.failure'), $model),
             'cancelUrl' => OrderReturnReference::appendTo($cancelUrl, $model),
@@ -109,11 +115,15 @@ final class RevolutPayController extends Controller
 
     /**
      * 200 {token} to pay with, 200 {redirect} when the order is paid or its payment is completed,
-     * 409 while it is in progress or already recorded on the order, 404 when the order cannot be paid, 502 when Revolut
-     * cannot be asked.
+     * 409 while it is in progress or already recorded on the order, 404 when the order cannot be paid or the signed
+     * reference is missing, 502 when Revolut cannot be asked.
      */
-    public function attempt(StartRevolutPayment $startPayment, string $order): JsonResponse
+    public function attempt(Request $request, StartRevolutPayment $startPayment, string $order): JsonResponse
     {
+        if (!PaymentPageLink::isValid($request, $order)) {
+            return $this->notPayable(null);
+        }
+
         $this->useLanguageOf(Order::query()->where('uuid', $order)->first());
 
         $model = PayableOrder::find($order);
@@ -151,9 +161,9 @@ final class RevolutPayController extends Controller
     /**
      * An order paid in another tab leads to its confirmation, like opening the page again does.
      */
-    private function notPayable(string $uuid): JsonResponse
+    private function notPayable(?string $uuid): JsonResponse
     {
-        $paidOrder = PayableOrder::paid($uuid);
+        $paidOrder = $uuid === null ? null : PayableOrder::paid($uuid);
 
         if ($paidOrder instanceof Order) {
             return response()->json(['redirect' => $this->checkoutSuccessUrl($paidOrder)]);
@@ -171,7 +181,7 @@ final class RevolutPayController extends Controller
     }
 
     /**
-     * With the signed reference when a Revolut order exists, so a customer without a session still
+     * With the signed reference when there is a Revolut order to name, so a customer without a session still
      * reaches the order.
      */
     private function toCheckoutFailed(?Order $order): RedirectResponse
@@ -198,7 +208,7 @@ final class RevolutPayController extends Controller
 
     private function orderUrl(Order $order): string
     {
-        $url = route('front.order.show', ['uuid' => $order->uuid]);
+        $url = OrderReturnReference::appendTo(route('front.order.show', ['uuid' => $order->uuid]), $order);
         $localizedUrl = LaravelLocalization::getLocalizedURL(app()->getLocale(), $url);
 
         return is_string($localizedUrl) ? $localizedUrl : $url;

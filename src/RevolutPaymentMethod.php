@@ -12,6 +12,7 @@ use Core45\Payments\Enums\PaymentMethodId;
 use Core45\Revolut\Actions\RefundRevolutPayment;
 use Core45\Revolut\DTO\RevolutOrder;
 use Core45\Revolut\Exceptions\RevolutApiException;
+use Core45\Revolut\Support\PaymentPageLink;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
 
@@ -88,7 +89,7 @@ final class RevolutPaymentMethod extends AbstractPaymentMethod implements Proces
     {
         $this->storeOrderSessionId($order);
 
-        return new RedirectResponse(route('revolut.pay', ['order' => $order->uuid]));
+        return new RedirectResponse(PaymentPageLink::to('revolut.pay', $order));
     }
 
     /**

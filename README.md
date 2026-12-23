@@ -476,13 +476,13 @@ The names of buttons and fields below are the English ones. Your admin panel may
 | The shop has a payment that it could not accept, or staff set a paid order back to unpaid | "We already have a payment for this order. Please contact us." There is no pay button. See [Exceptions](#exceptions-and-what-to-do) |
 | The order was cancelled or refunded | The shop's normal page for a failed payment. The order can no longer be paid |
 
-**A customer closed the page without paying?** Send them this link. It works while the order is unpaid and not cancelled:
+**A customer closed the page without paying?** They can open the page again from their browser history, or you send them the payment link. Each order has its own link, and the order number alone does not open the page. Print the link in the shop folder:
 
-```text
-https://shop.example.com/payment/revolut/pay/ORDER-UUID
+```bash
+php artisan tinker --execute 'echo Core45\Revolut\Support\PaymentPageLink::to("revolut.pay", App\Models\Order::where("uuid", "ORDER-UUID")->firstOrFail());'
 ```
 
-The UUID is the order number, for example `261222-A1B-C2D`. You find it in the order list and on the order page. If the order is old, check the stock first.
+The UUID is the order number, for example `261222-A1B-C2D`. You find it in the order list and on the order page. Copy the whole link, with everything after the `?`. The link belongs to the customer of this order: it also leads to the order page, so send it to nobody else. It works while the order is unpaid and not cancelled. If the order is old, check the stock first.
 
 ### Where you see a paid order
 

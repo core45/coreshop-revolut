@@ -9,6 +9,7 @@ use Core45\Payments\Support\OrderReturnReference;
 use Core45\Revolut\Actions\ConfirmRevolutPayment;
 use Core45\Revolut\Enums\ConfirmationResult;
 use Core45\Revolut\RevolutPaymentMethod;
+use Core45\Revolut\Support\PaymentPageLink;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -133,10 +134,7 @@ final class RevolutReturnController extends Controller
 
     private function toPayPage(Order $order, string $notice): RedirectResponse
     {
-        return redirect()->to(OrderReturnReference::appendTo(
-            route('revolut.pay', ['order' => $order->uuid, 'notice' => $notice]),
-            $order,
-        ));
+        return redirect()->to(PaymentPageLink::to('revolut.pay', $order, ['notice' => $notice]));
     }
 
     private function toCheckoutFailed(): RedirectResponse
