@@ -153,9 +153,7 @@ You need the approved Merchant account and the **Manage API** permission in Revo
    - **IP allowlist:** only requests from these addresses are accepted. Enter the **outgoing** IP address of your shop's server. Your hosting company can tell you. You can also run `curl -s https://checkip.amazonaws.com` on the server. If the address changes later, payments stop.
 8. Click **Create API key**. Revolut may ask you to confirm that it is you.
 9. **Copy the key now. It is shown only once.** If you lose it, create a new one.
-10. Copy the **Public key** (SDK key) of the Merchant product. It is created for you.
-
-<!-- VERIFY: exact API Console label and location of the Merchant public key -->
+10. Go to **Home**. In the **SDK keys** box on the right, copy the **Merchant Public key**. It is created for you and starts with `pk_`.
 
 > **Do not add a signing key.** If you select permissions of other products, the console may require one. Revolut then expects every request to be signed, and this package does not sign requests. Merchant permissions alone do not need a signing key.
 

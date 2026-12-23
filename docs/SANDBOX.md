@@ -55,8 +55,8 @@ Revolut has now created a test company and a test key for you.
 
 The sandbox has its own Revolut Business website. You will look up test payments there.
 
-1. On the home screen of the API Console, find the **Resources** widget.
-2. Click **Revolut Business sandbox**. A pop-up shows an email and a password.
+1. In the API Console, look at the bottom of the menu on the left.
+2. Click **Business Sandbox**. A pop-up shows an email and a password.
 3. Copy both.
 4. Click **Open sandbox** and log in with them.
 
@@ -76,10 +76,13 @@ If you signed up directly before, open the [API Console](https://developer.revol
 
 1. Go back to the [API Console](https://developer.revolut.com/console).
 2. Check that the Sandbox banner is visible.
-3. Copy the API key that was created for you. This is your **secret key**.
-4. Copy the **Merchant public key**. Look for the words **Public key** or **SDK key**.
+3. Click **Home**. Both keys are in the column on the right.
+4. In the box **Sandbox full access API key**, click the copy icon. This is your **secret key**. It starts with `sk_`.
+5. In the box **SDK keys**, click the copy icon next to **Merchant Public key**. This is your **public key**. It starts with `pk_`.
 
-<!-- VERIFY: exact API Console labels for the pre-created sandbox key and the Merchant public key -->
+Do not use the two **signing key** downloads. The shop does not need them.
+
+> The example command in the middle of the home screen shows your full secret key. Hide it before you share your screen or take a screenshot.
 
 **You should have** two values. You will put them in the shop in the next step.
 
