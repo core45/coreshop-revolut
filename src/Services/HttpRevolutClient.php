@@ -147,18 +147,18 @@ final class HttpRevolutClient implements RevolutClient
         $request = Http::withToken($secretKey)
             ->withHeader('Revolut-Api-Version', (string) config('revolut.api_version'))
             ->acceptJson()
-            ->timeout((int) config('revolut.timeout', 10));
+            ->timeout(RevolutApi::timeoutSeconds());
 
         try {
             $response = $send($request);
-        } catch (ConnectionException $exception) {
+        } catch (ConnectionException) {
             Log::error('Revolut API error', [
                 'context' => $context,
                 'status' => null,
                 'message' => 'connection error',
             ]);
 
-            throw new RevolutApiException('Revolut '.$context.' failed: connection error', previous: $exception);
+            throw new RevolutApiException('Revolut '.$context.' failed: connection error', connectionFailed: true);
         }
 
         if (!$response->successful()) {

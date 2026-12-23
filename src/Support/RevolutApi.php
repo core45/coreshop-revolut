@@ -11,6 +11,8 @@ final class RevolutApi
 {
     private const int MIN_LOCK_SECONDS = 60;
 
+    private const int DEFAULT_TIMEOUT_SECONDS = 10;
+
     /**
      * The host of the environment in use, without a trailing slash. It serves the API and the
      * script of the payment page.
@@ -28,6 +30,17 @@ final class RevolutApi
      */
     public static function lockSeconds(): int
     {
-        return max(self::MIN_LOCK_SECONDS, 5 * (int) config('revolut.timeout', 10));
+        return max(self::MIN_LOCK_SECONDS, 5 * self::timeoutSeconds());
+    }
+
+    /**
+     * How long to wait for one answer. Zero would mean no limit, so an empty or invalid setting
+     * gives the default.
+     */
+    public static function timeoutSeconds(): int
+    {
+        $seconds = (int) config('revolut.timeout');
+
+        return $seconds > 0 ? $seconds : self::DEFAULT_TIMEOUT_SECONDS;
     }
 }

@@ -583,7 +583,7 @@ A refund can also fail later. The shop checks this every 15 minutes and writes i
 
 After a partial refund, keep the current status. Changing the status never sends money. Only the **Refund payment** button does.
 
-> **Do not change Additional Data by hand.** On the Edit page it is an editable field, but the shop needs its content for refunds.
+> **Do not change Additional Data by hand.** In some shops it is an editable field on the Edit page, but the shop needs its content for refunds.
 
 ### Exceptions and what to do
 
@@ -617,7 +617,7 @@ grep -hE "\.(CRITICAL|ERROR|WARNING): .*Revolut" storage/logs/laravel*.log | tai
 |---|---|
 | `CRITICAL` | Concerns money and needs a person. See [Exceptions](#exceptions-and-what-to-do) |
 | `ERROR` | Often a short connection problem that the next check repairs. Lines about a refund or a late payment always need a person |
-| `WARNING` | `signature verification failed` once is harmless: your own test in [Configure, step 1](#step-1-check-the-shop-address) causes it. If it appears after real payments, the [webhook secret is wrong](#confirmation-of-payments). It is written at most once a minute. `no matching order` is harmless after a refund that you made in the Revolut dashboard. `belongs to another environment` means that a sandbox payment reached a shop with production keys, or the other way round |
+| `WARNING` | `signature verification failed` once is harmless: your own test in [Configure, step 1](#step-1-check-the-shop-address) causes it. If it appears after real payments, the [webhook secret is wrong](#confirmation-of-payments). It is written at most once a minute. `no matching order` is harmless after a refund that you made in the Revolut dashboard. `belongs to another environment` means that a sandbox payment reached a shop with production keys, or the other way round. It also appears for sandbox payments when `APP_ENV` is `production` |
 
 **No output does not prove that all is well.** The shop may write its log somewhere else, or leave out warnings. To find out, do the test in [Configure, step 1](#step-1-check-the-shop-address) once more, wait a minute and run the command again. If there is no new line with `signature verification failed`, ask your developer where the log is.
 

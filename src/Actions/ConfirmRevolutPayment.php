@@ -336,7 +336,7 @@ final readonly class ConfirmRevolutPayment
         $isFirst = Cache::add('revolut:reported:deleted:'.$revolutOrderId, true, now()->addDays(self::REPORTED_DAYS));
 
         if ($isFirst || $repeatReport) {
-            Log::critical('Revolut webhook: payment completed for a deleted order, refund it or restore the order', [
+            Log::critical('Revolut: payment completed for a deleted order, refund it or restore the order', [
                 'order' => $order->uuid,
                 'revolut_order_id' => $revolutOrderId,
             ]);

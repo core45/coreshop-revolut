@@ -15,7 +15,6 @@ use Core45\Revolut\Models\RevolutRefund;
 use Core45\Revolut\Support\RevolutApi;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -669,7 +668,7 @@ final readonly class RefundRevolutPayment
     private function neutralReason(\Throwable $exception): string
     {
         return (string) __('revolut::refunds.'.match (true) {
-            $exception->getPrevious() instanceof ConnectionException => 'no_answer',
+            $exception instanceof RevolutApiException && $exception->connectionFailed => 'no_answer',
             $exception instanceof RevolutApiException && $exception->httpStatus !== null => 'unclear_answer',
             default => 'internal_error',
         });

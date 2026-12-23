@@ -6,6 +6,7 @@ namespace Core45\Revolut\Http\Controllers;
 
 use App\Models\Order;
 use Core45\Revolut\Actions\ConfirmRevolutPayment;
+use Core45\Revolut\Contracts\RevolutClient;
 use Core45\Revolut\DTO\RevolutWebhook;
 use Core45\Revolut\Enums\ConfirmationResult;
 use Core45\Revolut\Exceptions\RevolutApiException;
@@ -50,6 +51,7 @@ final class RevolutWebhookController extends Controller
         RevolutSignatureVerifier $verifier,
         RevolutPaymentMethod $paymentMethod,
         ConfirmRevolutPayment $confirmPayment,
+        RevolutClient $client,
     ): Response {
         if ((int) $request->headers->get('Content-Length', '0') > self::MAX_BODY_BYTES
             || strlen($request->getContent()) > self::MAX_BODY_BYTES) {
@@ -97,7 +99,13 @@ final class RevolutWebhookController extends Controller
         $context = ['order' => $order->uuid, 'revolut_order_id' => $revolutOrderId];
 
         if (!array_key_exists($revolutOrderId, $paymentMethod->attemptsFor($order))) {
-            if ($this->isLostAttempt($order, $revolutOrderId)) {
+            try {
+                $isLostAttempt = $this->isLostAttempt($order, $revolutOrderId, $client);
+            } catch (RevolutApiException $exception) {
+                return $this->retryLater($exception, $context);
+            }
+
+            if ($isLostAttempt) {
                 Log::critical('Revolut webhook: payment completed for an attempt that is no longer recorded, check the order', $context);
             } else {
                 Log::info('Revolut webhook: not a recorded payment attempt', $context);
@@ -121,13 +129,7 @@ final class RevolutWebhookController extends Controller
         try {
             $result = $confirmPayment->handle($order, $revolutOrderId);
         } catch (RevolutApiException $exception) {
-            // The client logs failed calls, but not a missing key or an answer without an id.
-            Log::error('Revolut webhook: the payment could not be checked, waiting for the next delivery', [
-                ...$context,
-                'message' => $exception->getMessage(),
-            ]);
-
-            return response()->noContent(503);
+            return $this->retryLater($exception, $context);
         }
 
         if (in_array($result, [ConfirmationResult::NotPaid, ConfirmationResult::Declined], true)) {
@@ -135,6 +137,20 @@ final class RevolutWebhookController extends Controller
         }
 
         return response()->noContent();
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     */
+    private function retryLater(RevolutApiException $exception, array $context): Response
+    {
+        // The client logs failed calls, but not a missing key or an answer without an id.
+        Log::error('Revolut webhook: the payment could not be checked, waiting for the next delivery', [
+            ...$context,
+            'message' => $exception->getMessage(),
+        ]);
+
+        return response()->noContent(503);
     }
 
     /**
@@ -168,15 +184,26 @@ final class RevolutWebhookController extends Controller
     }
 
     /**
-     * The order still names this attempt as its current one, but `orders.data` does not hold
-     * it any more, for example because staff saved an older copy of the order.
+     * A payment of this order that `orders.data` does not hold any more, for example because
+     * staff saved an older copy of the order. The order may name a newer attempt by now, or be
+     * paid with it, so for any other id Revolut is asked what it is.
+     *
+     * @throws RevolutApiException
      */
-    private function isLostAttempt(Order $order, string $revolutOrderId): bool
+    private function isLostAttempt(Order $order, string $revolutOrderId, RevolutClient $client): bool
     {
-        return !$order->paid
-            && $order->payment_gateway_name === RevolutPaymentMethod::GATEWAY
-            && $order->payment_gateway_order_id === $revolutOrderId
-            && ConfirmRevolutPayment::recordedOrderId($order) !== $revolutOrderId;
+        if (ConfirmRevolutPayment::recordedOrderId($order) === $revolutOrderId) {
+            return false;
+        }
+
+        if ($order->payment_gateway_name === RevolutPaymentMethod::GATEWAY
+            && $order->payment_gateway_order_id === $revolutOrderId) {
+            return !$order->paid;
+        }
+
+        $remote = $client->getOrder($revolutOrderId);
+
+        return $remote->isPaid() && !$remote->isFullyRefunded() && $remote->reference === $order->uuid;
     }
 
     private function stringOrNull(mixed $value): ?string
