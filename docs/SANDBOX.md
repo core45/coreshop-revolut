@@ -517,8 +517,6 @@ If the connection breaks during a refund, the shop asks Revolut whether the refu
    Checked 0, confirmed 0, failed 0.
    ```
 
-   If Revolut is still working on the refund, the first line ends with `is processing` and the second line says `completed 0`. That is fine too: the shop has found the refund again.
-
    **Expected:** the refund is `completed` or `processing`. `requested` or `refund check failed` means that the shop did not find it. If only the last line appears, the scheduler was faster and has already found it. That is fine.
 
 7. Reload the order, click **Refund payment** and enter `500` again.
