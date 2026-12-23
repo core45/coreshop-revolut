@@ -372,7 +372,7 @@ If the number is refused, somebody has already used it. Try another one.
 
 **Expected:** the order is paid.
 
-If you closed the whole tab, open the payment page again. Its address is your shop address followed by `/payment/revolut/pay/` and the UUID of the order. The UUID is in the order list of the admin panel.
+If you closed the whole tab, open the payment page again. Its address is your shop address followed by `/payment/revolut/pay/` and the order number, for example `261223-NRF-TTD`. The order number is in the order list of the admin panel.
 
 ### Test 6: Declined account payment
 
@@ -505,14 +505,14 @@ If the connection breaks during a refund, the shop asks Revolut whether the refu
    php artisan tinker --execute='Core45\Revolut\Models\RevolutRefund::latest("id")->first()->update(["state" => "requested", "refund_id" => null]);'
    ```
 
-6. Let the shop look for the refund. Use the UUID of this order:
+6. Let the shop look for the refund. Use the number of this order:
 
    ```bash
-   php artisan revolut:reconcile ORDER-UUID
+   php artisan revolut:reconcile ORDER-NUMBER
    ```
 
    ```text
-   Order ORDER-UUID: refund of 5,00 PLN is completed.
+   Order ORDER-NUMBER: refund of 5,00 PLN is completed.
    Refunds checked 1, completed 1, failed 0.
    Checked 0, confirmed 0, failed 0.
    ```
@@ -552,7 +552,7 @@ Then refund one order in a **foreign** currency:
 
 Sometimes a webhook is lost, for example when the server is down. The shop must find the payment later. In this test you make the shop unreachable on purpose. Do it last.
 
-1. Place a new order. Write down its UUID. It is the last part of the payment page address.
+1. Place a new order. Write down its order number. It is also the last part of the payment page address.
 2. Click the Revolut Pay button and fill in card `4929420573595709`, but **do not confirm yet**.
 3. Make the shop unreachable:
 
@@ -563,14 +563,14 @@ Sometimes a webhook is lost, for example when the server is down. The shop must 
 
    **Expected:** Revolut accepts the payment. The return page shows an error, because the shop is unreachable.
 
-5. In the shop folder, run this with your UUID. It works although the shop is unreachable:
+5. In the shop folder, run this with your order number. It works although the shop is unreachable:
 
    ```bash
-   php artisan revolut:reconcile ORDER-UUID
+   php artisan revolut:reconcile ORDER-NUMBER
    ```
 
    ```text
-   Order ORDER-UUID confirmed (REVOLUT-ORDER-ID).
+   Order ORDER-NUMBER confirmed (REVOLUT-ORDER-ID).
    Checked 1, confirmed 1, failed 0.
    ```
 
