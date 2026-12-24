@@ -135,7 +135,9 @@ If check 3, 4 or 5 fails, or the order was deleted, a critical log entry names i
 |---|---|
 | `order_cancelled` | The order was cancelled before the payment arrived |
 | `order_refunded` | The order was refunded before the payment arrived |
-| `stock_reservation_released` | The shop reserves stock, the order no longer has a reservation, and at least one of its products takes stock |
+| `stock_reservation_released` | The shop reserves stock, the order no longer has a reservation, and at least one of its products is no longer available in the needed quantity, or the shop refuses the order for another reason |
+
+A payment of an order whose reservation has ended is not late when every product is still available and the shop finds nothing else missing. The order is then confirmed as usual.
 
 The reason stays on the order after staff decide. It is not logged for a later payment of the same order that arrives on time. `revolut:reconcile` counts a held payment as confirmed and prints `paid too late, held for review`. If the `OrderStatus` of the shop has no `NEEDS_REVIEW` case, the core confirms a late payment as usual and logs an error of its own.
 
